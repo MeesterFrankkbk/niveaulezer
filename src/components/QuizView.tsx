@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Story, Question } from '../types';
 import confetti from 'canvas-confetti';
 import { 
@@ -9,7 +9,8 @@ import {
   Sparkles, 
   Award, 
   RotateCcw,
-  BookOpen
+  BookOpen,
+  X
 } from 'lucide-react';
 import { AVI_COLORS } from '../utils/aviCalculator';
 
@@ -18,16 +19,29 @@ interface QuizViewProps {
   readingTimeSeconds: number;
   recordedAudioUrl?: string;
   onCompleteQuiz: (score: number, correctCount: number, answers: Record<string, number>) => void;
-  onReturnToReading: () => void;
+  onReturnToReading?: () => void;
 }
 
 export const QuizView: React.FC<QuizViewProps> = ({
   story,
   readingTimeSeconds,
   recordedAudioUrl,
-  onCompleteQuiz,
-  onReturnToReading
+  onCompleteQuiz
 }) => {
+  const [showText, setShowText] = useState(false);
+  const [textSize, setTextSize] = useState(20);
+  const [zoomImage, setZoomImage] = useState<string | null>(null);
+
+  // Lock page scroll behind the text panel and close it with Escape
+  useEffect(() => {
+    if (!showText) return;
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setShowText(false); };
+    window.addEventListener('keydown', onKey);
+    return () => { document.body.style.overflow = prev; window.removeEventListener('keydown', onKey); };
+  }, [showText]);
+
   const [currentQuestionIndex, setCurrentQuestionIndex] = useState(0);
   const [selectedOption, setSelectedOption] = useState<number | null>(null);
   const [isAnswerSubmitted, setIsAnswerSubmitted] = useState(false);
@@ -98,11 +112,11 @@ export const QuizView: React.FC<QuizViewProps> = ({
         {/* Progress Bar & Header */}
         <div className="flex items-center justify-between gap-4 mb-6">
           <button
-            onClick={onReturnToReading}
-            className="text-xs font-bold text-stone-500 hover:text-stone-800 flex items-center gap-1 cursor-pointer font-lexend"
+            onClick={() => setShowText(true)}
+            className="text-xs sm:text-sm font-bold text-amber-900 bg-amber-100 hover:bg-amber-200 border border-amber-300 px-3 py-2 rounded-xl flex items-center gap-1.5 cursor-pointer font-lexend"
           >
             <BookOpen className="w-4 h-4" />
-            Tekst herlezen
+            Bekijk de tekst
           </button>
 
           <div className="flex items-center gap-2">
@@ -231,6 +245,50 @@ export const QuizView: React.FC<QuizViewProps> = ({
         </div>
 
       </div>
+
+      {/* Text panel: read the story again WITHOUT leaving the questions */}
+      {showText && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-end sm:items-center justify-center p-0 sm:p-6" onClick={() => setShowText(false)}>
+          <div className="bg-white w-full sm:max-w-3xl h-[85vh] sm:h-[85vh] rounded-t-3xl sm:rounded-3xl shadow-2xl flex flex-col" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-center justify-between gap-3 px-5 py-3 border-b border-amber-100">
+              <div className="min-w-0">
+                <p className="text-[11px] font-bold text-amber-700 font-lexend">Je vraag blijft bewaard</p>
+                <h3 className="font-black text-stone-900 font-lexend truncate">{story.title}</h3>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button onClick={() => setTextSize(s => Math.max(14, s - 2))} className="w-9 h-9 rounded-xl bg-stone-100 hover:bg-stone-200 font-black text-sm cursor-pointer" title="Kleiner">A-</button>
+                <button onClick={() => setTextSize(s => Math.min(36, s + 2))} className="w-9 h-9 rounded-xl bg-stone-100 hover:bg-stone-200 font-black text-lg cursor-pointer" title="Groter">A+</button>
+                <button onClick={() => setShowText(false)} className="px-3 h-9 rounded-xl bg-amber-500 hover:bg-amber-600 text-white font-bold text-sm flex items-center gap-1 cursor-pointer font-lexend">
+                  <X className="w-4 h-4" /> Terug naar de vragen
+                </button>
+              </div>
+            </div>
+            <div className="flex-1 overflow-y-auto px-5 sm:px-8 py-5">
+              <div style={{ fontSize: `${textSize}px`, lineHeight: 1.8 }} className="text-stone-800">
+                {story.content.split('\n\n').map((paragraph, i) => {
+                  const m = paragraph.trim().match(/^!\[(.*?)\]\((\S+)\)$/);
+                  if (m) {
+                    return (
+                      <figure key={i} className="mb-6 flex flex-col items-center">
+                        <button type="button" onClick={() => setZoomImage(m[2])} className="rounded-2xl overflow-hidden shadow-md border border-stone-200 cursor-zoom-in">
+                          <img src={m[2]} alt={m[1] || story.title} referrerPolicy="no-referrer" className="max-w-[220px] sm:max-w-[280px] max-h-56 w-auto h-auto object-cover" />
+                        </button>
+                      </figure>
+                    );
+                  }
+                  return <p key={i} className="mb-6">{paragraph}</p>;
+                })}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {zoomImage && (
+        <div className="fixed inset-0 z-[60] bg-black/80 flex items-center justify-center p-4 cursor-zoom-out" onClick={() => setZoomImage(null)}>
+          <img src={zoomImage} alt="" referrerPolicy="no-referrer" className="max-w-full max-h-full rounded-2xl" />
+        </div>
+      )}
     </div>
   );
 };
