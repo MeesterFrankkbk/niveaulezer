@@ -1,6 +1,6 @@
 import type { Handler } from '@netlify/functions';
 import { getStore } from '@netlify/blobs';
-import { eisBeheerder, leesAlleResultaten } from '../lib/shared';
+import { eisBeheerder, isProductie, leesAlleResultaten } from '../lib/shared';
 
 /**
  * ALLEEN LEZEN. Deze functie schrijft, wijzigt of verwijdert niets.
@@ -39,6 +39,11 @@ export const handler: Handler = async (event) => {
 
     // Opnames: bestaan de opnames waar resultaten naar verwijzen?
     const storedRecordingKeys = new Set<string>((await recordings.list()).blobs.map((b: any) => b.key));
+    // In de testversie staan opnames in aparte test-opslag (het slot): die tellen hier ook mee, zodat een testopname niet als "ontbrekend" verschijnt.
+    if (!isProductie(event)) {
+      const test = getStore({ name: 'student-recordings-test', ...opts });
+      (await test.list()).blobs.forEach((b: any) => storedRecordingKeys.add(b.key));
+    }
     const recRegex = /\/api\/get-audio\?id=([A-Za-z0-9_-]+)/;
     let resultsWithRecording = 0;
     const missingRecordings: { student: string; id: string }[] = [];
