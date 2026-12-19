@@ -194,22 +194,35 @@ export default function App() {
   useEffect(() => {
     try { localStorage.setItem('niveaulezer_stories', JSON.stringify(stories)); } catch (e) {}
   }, [stories]);
+
+  // De huidige teksten naar de server sturen en zeggen of de server het echt bevestigd heeft.
+  const bewaarTekstenNu = async (): Promise<{ ok: boolean; fout?: string }> => {
+    const standaardFout = 'Kon de teksten niet naar de server opslaan - probeer het later opnieuw of maak een JSON-back-up.';
+    try {
+      const response = await apiFetch('/api/save-library', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ stories: storiesRef.current })
+      });
+      if (response.ok) { setLibrarySyncError(null); return { ok: true }; }
+      const d = await response.json().catch(() => ({}));
+      setLibrarySyncError(d.error || standaardFout);
+      return { ok: false, fout: d.error || standaardFout };
+    } catch (e) {
+      setLibrarySyncError(standaardFout);
+      return { ok: false, fout: standaardFout };
+    }
+  };
+  // Voor het Studio: even wachten tot de wijziging in de lijst staat, dan bewaren en het echte resultaat teruggeven.
+  const bevestigTekstenBewaard = async () => {
+    await new Promise(r => setTimeout(r, 150));
+    return bewaarTekstenNu();
+  };
+
+  // Een gewone wijziging (ook bulk-imports) wordt na een korte wachttijd één keer bewaard.
   useEffect(() => {
     if (!storiesDirty || modus !== 'leerkracht') return;
-    const t = setTimeout(async () => {
-      try {
-        const response = await apiFetch('/api/save-library', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ stories: storiesRef.current })
-        });
-        if (response.ok) { setLibrarySyncError(null); return; }
-        const d = await response.json().catch(() => ({}));
-        setLibrarySyncError(d.error || 'Kon de teksten niet naar de server opslaan - probeer het later opnieuw of maak een JSON-back-up.');
-      } catch (e) {
-        setLibrarySyncError('Kon de teksten niet naar de server opslaan - probeer het later opnieuw of maak een JSON-back-up.');
-      }
-    }, 1500);
+    const t = setTimeout(() => { bewaarTekstenNu(); }, 1500);
     return () => clearTimeout(t);
   }, [storiesDirty, modus]);
 
@@ -567,6 +580,7 @@ export default function App() {
           teacherSettings={teacherSettings}
           onUpdateTeacherSettings={setTeacherSettings}
           onSaveStory={handleSaveStory}
+          onBevestigBewaard={bevestigTekstenBewaard}
           onDeleteStory={handleDeleteStory}
           onImportLibrary={handleImportLibrary}
           onArchiveResult={handleArchiveResult}

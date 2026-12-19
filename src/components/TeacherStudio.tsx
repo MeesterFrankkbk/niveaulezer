@@ -36,6 +36,7 @@ interface TeacherStudioProps {
   onArchiveResult: (resultId: string, archived: boolean) => void;
   onDeleteResult: (resultId: string) => void;
   onClose: () => void;
+  onBevestigBewaard?: () => Promise<{ ok: boolean; fout?: string }>;
 }
 
 export const TeacherStudio: React.FC<TeacherStudioProps> = ({
@@ -48,7 +49,8 @@ export const TeacherStudio: React.FC<TeacherStudioProps> = ({
   onImportLibrary,
   onArchiveResult,
   onDeleteResult,
-  onClose
+  onClose,
+  onBevestigBewaard
 }) => {
   const [activeTab, setActiveTab] = useState<'import' | 'generator' | 'editor' | 'results' | 'settings'>('import');
   
@@ -647,7 +649,7 @@ export const TeacherStudio: React.FC<TeacherStudioProps> = ({
     setActiveTab('editor');
   };
 
-  const handleSaveEditorStory = () => {
+  const handleSaveEditorStory = async () => {
     if (!editorTitle.trim() || !editorContent.trim()) {
       alert('Titel en inhoud zijn verplicht.');
       return;
@@ -669,7 +671,9 @@ export const TeacherStudio: React.FC<TeacherStudioProps> = ({
     };
 
     onSaveStory(storyToSave);
-    alert('Tekst succesvol opgeslagen in de bibliotheek!');
+    // Pas "opgeslagen" zeggen als de server het echt bevestigd heeft.
+    const r = onBevestigBewaard ? await onBevestigBewaard() : { ok: true };
+    alert(r.ok ? 'Tekst opgeslagen in de bibliotheek (door de server bevestigd).' : `Let op: de tekst is NIET op de server bewaard.\n\n${r.fout || ''}`);
   };
 
   const handleAddDifficultWord = () => {
@@ -915,12 +919,13 @@ export const TeacherStudio: React.FC<TeacherStudioProps> = ({
     const fileReader = new FileReader();
     if (e.target.files && e.target.files[0]) {
       fileReader.readAsText(e.target.files[0], "UTF-8");
-      fileReader.onload = (event) => {
+      fileReader.onload = async (event) => {
         try {
           const parsed = JSON.parse(event.target?.result as string);
           if (Array.isArray(parsed)) {
             onImportLibrary(parsed);
-            alert(`${parsed.length} teksten succesvol geïmporteerd!`);
+            const r = onBevestigBewaard ? await onBevestigBewaard() : { ok: true };
+            alert(r.ok ? `${parsed.length} teksten geïmporteerd en door de server bevestigd bewaard!` : `Let op: de ${parsed.length} teksten zijn NIET op de server bewaard.\n\n${r.fout || ''}`);
           }
         } catch (err) {
           alert('Ongeldig JSON bestand.');
@@ -937,14 +942,15 @@ export const TeacherStudio: React.FC<TeacherStudioProps> = ({
     const fileReader = new FileReader();
     if (e.target.files && e.target.files[0]) {
       fileReader.readAsText(e.target.files[0], "UTF-8");
-      fileReader.onload = (event) => {
+      fileReader.onload = async (event) => {
         try {
           const parsed = JSON.parse(event.target?.result as string);
           if (Array.isArray(parsed)) {
             const existingIds = new Set(stories.map(s => s.id));
             const newOnes: Story[] = parsed.filter((s: Story) => s && s.id && !existingIds.has(s.id));
             newOnes.forEach(s => onSaveStory(s));
-            alert(`${newOnes.length} nieuwe tekst(en) toegevoegd (${parsed.length - newOnes.length} bestonden al en zijn overgeslagen). Je huidige teksten zijn niet aangeraakt.`);
+            const r = onBevestigBewaard ? await onBevestigBewaard() : { ok: true };
+            alert(r.ok ? `${newOnes.length} nieuwe tekst(en) toegevoegd en door de server bevestigd bewaard (${parsed.length - newOnes.length} bestonden al en zijn overgeslagen). Je huidige teksten zijn niet aangeraakt.` : `Let op: de ${newOnes.length} nieuwe tekst(en) zijn NIET op de server bewaard.\n\n${r.fout || ''}`);
           }
         } catch (err) {
           alert('Ongeldig JSON bestand.');
