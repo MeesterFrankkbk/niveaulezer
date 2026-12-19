@@ -1,5 +1,5 @@
 import type { Handler } from '@netlify/functions';
-import { getStore } from '@netlify/blobs';
+import { eisLeerling, json, opslag } from '../lib/shared';
 
 const MAX_SIZE_BYTES = 15 * 1024 * 1024; // 15MB per opname
 
@@ -7,6 +7,9 @@ export const handler: Handler = async (event) => {
   if (event.httpMethod !== 'POST') {
     return { statusCode: 405, body: JSON.stringify({ error: 'Method not allowed' }) };
   }
+
+  const toegang = await eisLeerling(event);
+  if (toegang.fout) return toegang.fout;
 
   try {
     const { audioBase64, contentType } = JSON.parse(event.body || '{}');
@@ -22,11 +25,7 @@ export const handler: Handler = async (event) => {
       };
     }
 
-    const store = getStore({
-      name: 'student-recordings',
-      siteID: process.env.SITE_ID,
-      token: process.env.NETLIFY_BLOBS_TOKEN
-    });
+    const store = opslag(event, 'student-recordings', true);   // in de testomgeving: aparte test-opslag
 
     const id = `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
 

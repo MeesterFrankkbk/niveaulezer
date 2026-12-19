@@ -1,5 +1,6 @@
 import React, { useState, useRef } from 'react';
 import { Story, AviLevel, TeacherSettings, StudentResult, DifficultWord, Question } from '../types';
+import { apiFetch } from '../utils/melk';
 import { calculateAviLevel, AVI_COLORS, stripInlineImages } from '../utils/aviCalculator';
 import { 
   Plus, 
@@ -93,6 +94,7 @@ export const TeacherStudio: React.FC<TeacherStudioProps> = ({
   const [newWord, setNewWord] = useState({ word: '', definition: '', example: '', emoji: '📖' });
   interface BackupSummary { index: number; timestamp: string; count: number; }
   const [backups, setBackups] = useState<BackupSummary[]>([]);
+  const [dagBackups, setDagBackups] = useState<{ sleutel: string; dag: string; timestamp: string; count: number }[]>([]);
   const [isLoadingBackups, setIsLoadingBackups] = useState(false);
   const [isRestoringBackup, setIsRestoringBackup] = useState(false);
   const [backupError, setBackupError] = useState<string | null>(null);
@@ -106,7 +108,7 @@ export const TeacherStudio: React.FC<TeacherStudioProps> = ({
     setIsCheckingData(true);
     setDataCheckError(null);
     try {
-      const response = await fetch('/api/check-data');
+      const response = await apiFetch('/api/check-data');
       if (!response.ok) throw new Error('De controle is mislukt.');
       setDataCheck(await response.json());
     } catch (err: any) {
@@ -141,10 +143,11 @@ export const TeacherStudio: React.FC<TeacherStudioProps> = ({
     setIsLoadingBackups(true);
     setBackupError(null);
     try {
-      const response = await fetch('/api/list-backups');
+      const response = await apiFetch('/api/list-backups');
       if (!response.ok) throw new Error('Kon de back-ups niet ophalen.');
       const data = await response.json();
       setBackups(data.backups || []);
+      setDagBackups(data.dagen || []);
     } catch (err: any) {
       setBackupError(err.message || 'Kon de back-ups niet ophalen.');
     } finally {
@@ -152,7 +155,7 @@ export const TeacherStudio: React.FC<TeacherStudioProps> = ({
     }
   };
 
-  const handleRestoreBackup = async (index: number) => {
+  const handleRestoreBackup = async (index: number, dagSleutel?: string) => {
     const confirmed = window.confirm(
       'Dit vervangt je huidige volledige bibliotheek door deze oudere versie. Weet je het zeker?'
     );
@@ -161,16 +164,16 @@ export const TeacherStudio: React.FC<TeacherStudioProps> = ({
     setIsRestoringBackup(true);
     setBackupError(null);
     try {
-      const response = await fetch('/api/restore-backup', {
+      const response = await apiFetch('/api/restore-backup', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ index })
+        body: JSON.stringify(dagSleutel ? { dag: dagSleutel } : { index })
       });
-      if (!response.ok) throw new Error('Herstellen is mislukt.');
+      if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error || 'Herstellen is mislukt.');
       const data = await response.json();
       if (Array.isArray(data.stories)) {
         onImportLibrary(data.stories);
-        setImportSuccess(`Bibliotheek hersteld naar de versie van ${new Date(backups[index]?.timestamp).toLocaleString('nl-BE')}.`);
+        setImportSuccess(`Bibliotheek hersteld naar de versie van ${new Date((dagSleutel ? dagBackups.find(d => d.sleutel === dagSleutel)?.timestamp : backups[index]?.timestamp) || Date.now()).toLocaleString('nl-BE')}.`);
       }
     } catch (err: any) {
       setBackupError(err.message || 'Herstellen is mislukt.');
@@ -194,7 +197,7 @@ export const TeacherStudio: React.FC<TeacherStudioProps> = ({
         try {
           const dataUrl = reader.result as string;
           const base64 = dataUrl.split(',')[1];
-          const response = await fetch('/api/upload-image', {
+          const response = await apiFetch('/api/upload-image', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ imageBase64: base64, filename: file.name, contentType: file.type })
@@ -284,7 +287,7 @@ export const TeacherStudio: React.FC<TeacherStudioProps> = ({
     setGenQuestionsError(null);
 
     try {
-      const response = await fetch('/api/generate-questions', {
+      const response = await apiFetch('/api/generate-questions', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -369,7 +372,7 @@ export const TeacherStudio: React.FC<TeacherStudioProps> = ({
         detectedTitle = slug.replace(/^tk\d+-\d+-/, '').replace(/-/g, ' ');
       }
 
-      const response = await fetch('/api/parse-hotpotatoes', {
+      const response = await apiFetch('/api/parse-hotpotatoes', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -489,7 +492,7 @@ export const TeacherStudio: React.FC<TeacherStudioProps> = ({
       const fileName = current?.fileName || 'tekst';
 
       try {
-        const response = await fetch('/api/parse-hotpotatoes', {
+        const response = await apiFetch('/api/parse-hotpotatoes', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ rawContent, sourceUrl: fileName })
@@ -574,7 +577,7 @@ export const TeacherStudio: React.FC<TeacherStudioProps> = ({
     setGenError(null);
 
     try {
-      const response = await fetch('/api/generate-story', {
+      const response = await apiFetch('/api/generate-story', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -2113,7 +2116,7 @@ export const TeacherStudio: React.FC<TeacherStudioProps> = ({
                   🕒 Automatische back-ups
                 </h4>
                 <p className="text-xs text-stone-600 mb-4">
-                  Bij elke opslag bewaart de server automatisch een tijdgestempelde momentopname (tot de laatste 15). Mocht er ooit iets misgaan, kan je hier terug naar een vorige versie.
+                  Bij elke echte wijziging bewaart de server automatisch de vorige versie (de laatste 15), en per dag één momentopname die 45 dagen bewaard blijft. Mocht er ooit iets misgaan, kan je hier terug naar een vorige versie.
                 </p>
 
                 <button
@@ -2148,6 +2151,29 @@ export const TeacherStudio: React.FC<TeacherStudioProps> = ({
                         </button>
                       </div>
                     ))}
+                  </div>
+                )}
+
+                {dagBackups.length > 0 && (
+                  <div className="mt-5">
+                    <p className="text-xs font-bold text-stone-700 mb-2">Eén momentopname per dag (45 dagen bewaard)</p>
+                    <div className="space-y-2">
+                      {dagBackups.map(d => (
+                        <div key={d.sleutel} className="flex items-center justify-between gap-3 bg-stone-50 border border-stone-200 rounded-xl px-3 py-2.5">
+                          <div className="text-xs text-stone-700">
+                            <span className="font-bold">{new Date(d.dag).toLocaleDateString('nl-BE', { day: 'numeric', month: 'long', year: 'numeric' })}</span>
+                            <span className="text-stone-400"> — {d.count} teksten (toestand vóór de eerste wijziging van die dag)</span>
+                          </div>
+                          <button
+                            onClick={() => handleRestoreBackup(-1, d.sleutel)}
+                            disabled={isRestoringBackup}
+                            className="px-3 py-1.5 bg-amber-500 hover:bg-amber-600 disabled:opacity-60 text-white text-[11px] font-bold rounded-lg cursor-pointer whitespace-nowrap"
+                          >
+                            Herstel deze versie
+                          </button>
+                        </div>
+                      ))}
+                    </div>
                   </div>
                 )}
               </div>

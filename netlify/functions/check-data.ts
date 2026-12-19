@@ -1,12 +1,15 @@
 import type { Handler } from '@netlify/functions';
 import { getStore } from '@netlify/blobs';
+import { eisBeheerder, leesAlleResultaten } from '../lib/shared';
 
 /**
  * ALLEEN LEZEN. Deze functie schrijft, wijzigt of verwijdert niets.
  * Ze controleert of alles wat de teksten en resultaten nodig hebben ook echt in de opslag staat,
  * en hoe de automatische back-ups eruitzien.
  */
-export const handler: Handler = async () => {
+export const handler: Handler = async (event) => {
+  const toegang = await eisBeheerder(event);
+  if (toegang.fout) return toegang.fout;
   try {
     const opts = { siteID: process.env.SITE_ID, token: process.env.NETLIFY_BLOBS_TOKEN };
     const data = getStore({ name: 'niveaulezer-data', ...opts });
@@ -14,7 +17,7 @@ export const handler: Handler = async () => {
     const recordings = getStore({ name: 'student-recordings', ...opts });
 
     const stories = ((await data.get('stories', { type: 'json' })) as any[] | null) || [];
-    const results = ((await data.get('results', { type: 'json' })) as any[] | null) || [];
+    const results = await leesAlleResultaten(event);   // oude lijst + nieuwe losse resultaten
     const storyBackups = ((await data.get('backups', { type: 'json' })) as any[] | null) || [];
     const resultBackups = ((await data.get('resultsBackups', { type: 'json' })) as any[] | null) || [];
 

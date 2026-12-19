@@ -1,26 +1,35 @@
 import type { Handler } from '@netlify/functions';
-import { getStore } from '@netlify/blobs';
+import { echteOpslag, eisIemand, isProductie, json, leesAlleResultaten, opslag } from '../lib/shared';
 
-export const handler: Handler = async () => {
+/**
+ * Teksten voor iedereen die aangemeld is. Resultaten: een leerling krijgt enkel zijn eigen resultaten,
+ * een beheerder krijgt alles. Zonder aanmelding krijg je niets.
+ */
+export const handler: Handler = async (event) => {
   try {
-    const store = getStore({
-      name: 'niveaulezer-data',
-      siteID: process.env.SITE_ID,
-      token: process.env.NETLIFY_BLOBS_TOKEN
-    });
+    const toegang = await eisIemand(event);
+    if (toegang.fout) return toegang.fout;
 
-    const stories = await store.get('stories', { type: 'json' });
-    const results = await store.get('results', { type: 'json' });
-
-    return {
-      statusCode: 200,
-      body: JSON.stringify({ stories: stories || null, results: results || null })
-    };
+    const stories = await echteOpslag('niveaulezer-data').get('stories', { type: 'json' });
+    let results: any[] | null = null;
+    if (toegang.lk) {
+      results = await leesAlleResultaten(event);
+    } else if (toegang.ll) {
+      const nr = toegang.ll.nr;
+      const eigen: any[] = [];
+      const namen = isProductie(event) ? ['niveaulezer-results'] : ['niveaulezer-results', 'niveaulezer-results-test'];
+      for (const naam of namen) {
+        const s = echteOpslag(naam);
+        const lijst = await s.list({ prefix: `res-${nr}-` });
+        const items = await Promise.all(lijst.blobs.map(b => s.get(b.key, { type: 'json' }).catch(() => null)));
+        items.forEach(i => { if (i) eigen.push(i); });
+      }
+      results = eigen.sort((a, b) => String(b.id).localeCompare(String(a.id)));
+    }
+    void opslag;
+    return json(200, { stories: stories || null, results, productie: isProductie(event) });
   } catch (error: any) {
     console.error('Error loading library:', error);
-    return {
-      statusCode: 500,
-      body: JSON.stringify({ error: error.message || 'Fout bij het laden van de bibliotheek.' })
-    };
+    return json(500, { error: error.message || 'Fout bij het laden van de bibliotheek.' });
   }
 };

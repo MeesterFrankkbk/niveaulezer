@@ -1,3 +1,4 @@
+import { apiFetch } from '../utils/melk';
 import React, { useState, useRef, useEffect } from 'react';
 import { Mic, Square, Play, Pause, RotateCcw, Download, CheckCircle, Volume2, RefreshCw } from 'lucide-react';
 
@@ -47,7 +48,7 @@ export const AudioRecorder: React.FC<AudioRecorderProps> = ({
       try {
         const dataUrl = reader.result as string;
         const base64 = dataUrl.split(',')[1];
-        const response = await fetch('/api/upload-audio', {
+        const response = await apiFetch('/api/upload-audio', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ audioBase64: base64, contentType: 'audio/webm' })

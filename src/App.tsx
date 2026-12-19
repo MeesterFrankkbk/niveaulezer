@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { 
   Story, 
   AviLevel, 
@@ -14,8 +14,8 @@ import { QuizView } from './components/QuizView';
 import { ReportModal } from './components/ReportModal';
 import { TeacherStudio } from './components/TeacherStudio';
 import { ReadingBuddy } from './components/ReadingBuddy';
-import { WelcomeScreen, StudentProfile } from './components/WelcomeScreen';
-import { TeacherPasswordGate } from './components/TeacherPasswordGate';
+import type { StudentProfile } from './components/WelcomeScreen';
+import { melkStart, MelkModus, melkAanmelding, melkLeerkrachtSlot, apiFetch, bewaarResultaat, melkStuurResultaat, verwerkResultaatWachtrij, isTempoBetrouwbaar } from './utils/melk';
 import { getAvailableDutchVoices, SpeechVoiceOption } from './utils/speech';
 import { AVI_COLORS } from './utils/aviCalculator';
 import { 
@@ -58,16 +58,9 @@ export default function App() {
     return DEFAULT_STORIES;
   });
 
-  // Results state
-  const [results, setResults] = useState<StudentResult[]>(() => {
-    const saved = localStorage.getItem('niveaulezer_results');
-    if (saved) {
-      try {
-        return JSON.parse(saved);
-      } catch (e) {}
-    }
-    return [];
-  });
+  // Results state: komen van de server (een leerling krijgt enkel zijn eigen resultaten, een beheerder alle).
+  // Bewust NIET in localStorage: op een gedeeld toestel zou de volgende leerling anders resultaten van de vorige zien.
+  const [results, setResults] = useState<StudentResult[]>([]);
 
   // Teacher settings
   const [teacherSettings, setTeacherSettings] = useState<TeacherSettings>(() => {
@@ -85,24 +78,18 @@ export default function App() {
     };
   });
 
-  // Student profile (voornaam, naam, klas, klasnummer, avatar) - filled in on the welcome screen
-  const [studentProfile, setStudentProfile] = useState<StudentProfile | null>(() => {
-    const saved = localStorage.getItem('niveaulezer_student_profile');
-    if (saved) {
-      try {
-        return JSON.parse(saved);
-      } catch (e) {}
+  // Hoe de app opstart: via MELK (leerling of leerkracht). Een leerling meldt aan op MELK-start; de naam komt uit het MELK-hart.
+  const [modus] = useState<MelkModus>(() => melkStart());
+  const [teacherReady, setTeacherReady] = useState(false);   // beheerder is nagekeken bij MELK
+  const studentProfile: StudentProfile | null = useMemo(() => {
+    if (modus === 'leerling') {
+      const a = melkAanmelding();
+      return a ? { voornaam: String(a.naam || ''), naam: '', klas: String(a.klasnaam || a.klas || ''), klasnummer: String(a.nr || ''), avatar: '', teachers: [] } : null;
     }
+    if (modus === 'leerkracht') return { voornaam: 'Meester', naam: '', klas: '', klasnummer: '', avatar: '', teachers: [] };
     return null;
-  });
+  }, [modus]);
   const studentName = studentProfile?.voornaam || '';
-
-  const handleUpdateStudentName = (name: string) => {
-    setStudentProfile(prev => prev ? { ...prev, voornaam: name } : prev);
-  };
-
-  // Teacher panel password gate
-  const [isTeacherGateOpen, setIsTeacherGateOpen] = useState(false);
 
   // Accessibility Settings
   const [accessibilitySettings, setAccessibilitySettings] = useState<AccessibilitySettings>({
@@ -158,116 +145,88 @@ export default function App() {
     }
   }, []);
 
-  // Load the library from the server on startup - this is now the source of
-  // truth EXCEPT when it would mean losing data: if the server has FEWER
-  // stories than this device's local copy, that's a sign the server is
-  // behind (a failed sync, an expired token, etc.) - we never silently
-  // downgrade in that case. We keep the fuller local copy and surface a
-  // warning with a manual "sync now" option instead.
+  // De bibliotheek laden vanaf de server (de bron van de waarheid). Pas wanneer MELK gecontroleerd heeft wie je bent.
   const hasLoadedFromServerRef = useRef(false);
   const [isSyncingLibrary, setIsSyncingLibrary] = useState(true);
   const [librarySyncError, setLibrarySyncError] = useState<string | null>(null);
-  const [canForceSyncToServer, setCanForceSyncToServer] = useState(false);
+  const [isTestomgeving, setIsTestomgeving] = useState(false);
 
   useEffect(() => {
+    if (modus === 'leerkracht') {
+      // enkel beheerders komen voorbij het slot van MELK (dat toont zelf een nette melding aan wie niet mag)
+      melkLeerkrachtSlot().then(() => { setTeacherReady(true); setIsTeacherStudioOpen(true); });
+    }
+  }, [modus]);
+
+  useEffect(() => {
+    if (modus !== 'leerling' && !(modus === 'leerkracht' && teacherReady)) return;
     (async () => {
       try {
-        const response = await fetch('/api/load-library');
+        const response = await apiFetch('/api/load-library');
         if (response.ok) {
           const data = await response.json();
+          setIsTestomgeving(data.productie === false);
           if (Array.isArray(data.stories)) {
-            setStories(prevStories => {
-              if (data.stories.length < prevStories.length) {
-                setLibrarySyncError(
-                  `Let op: de server heeft maar ${data.stories.length} teksten, terwijl dit toestel er ${prevStories.length} heeft. Om veiligheidsredenen is je lokale versie NIET overschreven. Klik op "Synchroniseer nu" om je volledige lokale versie naar de server te sturen.`
-                );
-                setCanForceSyncToServer(true);
-                return prevStories;
-              }
-              localStorage.setItem('niveaulezer_stories', JSON.stringify(data.stories));
-              return data.stories;
-            });
+            setStories(data.stories);
+            try { localStorage.setItem('niveaulezer_stories', JSON.stringify(data.stories)); } catch (e) {}
           }
-          if (Array.isArray(data.results)) {
-            setResults(data.results);
-            localStorage.setItem('niveaulezer_results', JSON.stringify(data.results));
-          }
+          if (Array.isArray(data.results)) setResults(data.results);
+        } else if (response.status === 401) {
+          setLibrarySyncError('Je aanmelding is verlopen. Meld opnieuw aan via MELK.');
         } else {
-          setLibrarySyncError('Kon de bibliotheek niet laden van de server - je ziet momenteel enkel de lokale versie op dit toestel.');
+          setLibrarySyncError('Kon de teksten niet laden van de server - je ziet momenteel enkel de laatst bewaarde versie op dit toestel.');
         }
       } catch (e) {
-        setLibrarySyncError('Geen verbinding met de server - je ziet momenteel enkel de lokale versie op dit toestel.');
+        setLibrarySyncError('Geen verbinding met de server - je ziet momenteel enkel de laatst bewaarde versie op dit toestel.');
       } finally {
         hasLoadedFromServerRef.current = true;
         setIsSyncingLibrary(false);
+        verwerkResultaatWachtrij();
       }
     })();
-  }, []);
+  }, [modus, teacherReady]);
 
-  // Manually push this device's current local library to the server,
-  // overwriting whatever is there - used after the safety warning above,
-  // once the person has confirmed the local copy is the one to keep.
-  const handleForceSyncToServer = async () => {
-    try {
-      const response = await fetch('/api/save-library', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ stories, results })
-      });
-      if (!response.ok) throw new Error('Synchroniseren is mislukt.');
-      localStorage.setItem('niveaulezer_stories', JSON.stringify(stories));
-      setLibrarySyncError(null);
-      setCanForceSyncToServer(false);
-    } catch (e) {
-      setLibrarySyncError('Synchroniseren is mislukt. Probeer het opnieuw of maak een JSON-back-up.');
-    }
-  };
-
-  // Save stories to localStorage (fast local cache) and to the server
-  // (source of truth, shared across devices/browsers) - server sync is only
-  // enabled after the initial server load above has completed, so a stale
-  // local snapshot can never overwrite good server data on startup.
+  // Teksten bewaren op de server: ENKEL na een wijziging door de beheerder (nooit meer bij gewoon bezoek van een leerling),
+  // met een korte wachttijd zodat een bulk-import één keer bewaard wordt. De server controleert bij MELK of je beheerder bent.
+  const storiesRef = useRef(stories);
+  storiesRef.current = stories;
+  const [storiesDirty, setStoriesDirty] = useState(0);
   useEffect(() => {
-    localStorage.setItem('niveaulezer_stories', JSON.stringify(stories));
-    if (hasLoadedFromServerRef.current) {
-      fetch('/api/save-library', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ stories })
-      }).catch(() => setLibrarySyncError('Kon de bibliotheek niet naar de server opslaan - probeer het later opnieuw of maak een JSON-back-up.'));
-    }
+    try { localStorage.setItem('niveaulezer_stories', JSON.stringify(stories)); } catch (e) {}
   }, [stories]);
-
-  // Save results to localStorage and the server (same safeguard as above)
   useEffect(() => {
-    localStorage.setItem('niveaulezer_results', JSON.stringify(results));
-    if (hasLoadedFromServerRef.current) {
-      fetch('/api/save-library', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ results })
-      }).catch(() => setLibrarySyncError('Kon de resultaten niet naar de server opslaan - probeer het later opnieuw.'));
-    }
-  }, [results]);
+    if (!storiesDirty || modus !== 'leerkracht') return;
+    const t = setTimeout(async () => {
+      try {
+        const response = await apiFetch('/api/save-library', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ stories: storiesRef.current })
+        });
+        if (response.ok) { setLibrarySyncError(null); return; }
+        const d = await response.json().catch(() => ({}));
+        setLibrarySyncError(d.error || 'Kon de teksten niet naar de server opslaan - probeer het later opnieuw of maak een JSON-back-up.');
+      } catch (e) {
+        setLibrarySyncError('Kon de teksten niet naar de server opslaan - probeer het later opnieuw of maak een JSON-back-up.');
+      }
+    }, 1500);
+    return () => clearTimeout(t);
+  }, [storiesDirty, modus]);
 
   // Save teacher settings to localStorage
   useEffect(() => {
     localStorage.setItem('niveaulezer_teacher_settings', JSON.stringify(teacherSettings));
   }, [teacherSettings]);
 
-  // Save student profile
-  useEffect(() => {
-    if (studentProfile) {
-      localStorage.setItem('niveaulezer_student_profile', JSON.stringify(studentProfile));
-    }
-  }, [studentProfile]);
-
   const handleUpdateAccessibility = (newSettings: Partial<AccessibilitySettings>) => {
     setAccessibilitySettings(prev => ({ ...prev, ...newSettings }));
   };
 
+  const [textViews, setTextViews] = useState(1);   // hoe vaak de leerling de tekst zag (lezen + 'Bekijk de tekst')
+
   const handleSelectStory = (story: Story) => {
     setSelectedStory(story);
+    setTextViews(1);
     setCurrentView('reading');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -331,6 +290,10 @@ export default function App() {
     };
 
     setResults(prev => [newResult, ...prev]);
+    if (modus === 'leerling') {
+      bewaarResultaat(newResult);                                   // eigen opslag (per stuk toegevoegd, met wachtrij)
+      melkStuurResultaat(newResult, { bekeken: textViews });         // MELK-hart: één rij per afgewerkt pakket
+    }
     setActiveReportResult(newResult);
   };
 
@@ -344,22 +307,35 @@ export default function App() {
       }
       return [storyToSave, ...prev];
     });
+    setStoriesDirty(n => n + 1);
   };
 
   const handleDeleteStory = (storyId: string) => {
     setStories(prev => prev.filter(s => s.id !== storyId));
+    setStoriesDirty(n => n + 1);
   };
 
+  // Resultaten archiveren/verwijderen: eerst bij de server (beheerder), dan pas op het scherm.
+  const wijzigResultaat = async (body: object, naLukken: () => void) => {
+    try {
+      const response = await apiFetch('/api/result-admin', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      if (response.ok) naLukken();
+      else setLibrarySyncError((await response.json().catch(() => ({}))).error || 'Het resultaat kon niet gewijzigd worden.');
+    } catch (e) {
+      setLibrarySyncError('Het resultaat kon niet gewijzigd worden (geen verbinding).');
+    }
+  };
   const handleArchiveResult = (resultId: string, archived: boolean) => {
-    setResults(prev => prev.map(r => r.id === resultId ? { ...r, archived } : r));
+    wijzigResultaat({ action: 'archive', id: resultId, archived }, () => setResults(prev => prev.map(r => r.id === resultId ? { ...r, archived } : r)));
   };
 
   const handleDeleteResult = (resultId: string) => {
-    setResults(prev => prev.filter(r => r.id !== resultId));
+    wijzigResultaat({ action: 'delete', id: resultId }, () => setResults(prev => prev.filter(r => r.id !== resultId)));
   };
 
   const handleImportLibrary = (importedStories: Story[]) => {
     setStories(importedStories);
+    setStoriesDirty(n => n + 1);
   };
 
   // Filtered stories
@@ -373,15 +349,22 @@ export default function App() {
     return matchesLevel && matchesSearch;
   });
 
-  // Show the welcome screen until the student has filled in their profile
-  if (!studentProfile) {
+  // MELK-start stuurt de leerling door (omgeleid), of niemand is aangemeld.
+  if (modus === 'omgeleid') return null;
+  if (modus === 'geen' || !studentProfile) {
     return (
-      <WelcomeScreen
-        initialProfile={null}
-        onComplete={(profile) => setStudentProfile(profile)}
-      />
+      <div className="min-h-screen flex items-center justify-center p-6 bg-amber-50/40">
+        <div className="max-w-md bg-white rounded-3xl border border-stone-200 p-8 text-center">
+          <div className="text-5xl mb-3">📚</div>
+          <h1 className="text-xl font-black font-lexend text-stone-900 mb-2">NiveauLezer</h1>
+          <p className="text-sm text-stone-600 mb-4">Meld je aan via MELK om te starten.</p>
+          <a href="https://melk-start.netlify.app/?app=niveaulezer&terug=" onClick={(e) => { e.preventDefault(); location.replace('https://melk-start.netlify.app/?app=niveaulezer&terug=' + encodeURIComponent(location.origin + '/')); }} className="inline-block px-5 py-2.5 bg-amber-500 text-white rounded-xl font-bold font-lexend text-sm">Naar MELK</a>
+        </div>
+      </div>
     );
   }
+  // Leerkrachtenzone: het slot van MELK toont zelf een scherm tot de beheerder is nagekeken.
+  if (modus === 'leerkracht' && !teacherReady) return null;
 
   return (
     <div className="min-h-screen bg-stone-50/50 text-stone-900 font-sans flex flex-col">
@@ -390,11 +373,15 @@ export default function App() {
       <Navbar
         studentName={studentName}
         studentAvatar={studentProfile.avatar}
-        onUpdateStudentName={handleUpdateStudentName}
-        onOpenTeacherStudio={() => setIsTeacherGateOpen(true)}
-        onSwitchStudent={() => setStudentProfile(null)}
+        onOpenTeacherStudio={modus === 'leerkracht' ? () => setIsTeacherStudioOpen(true) : undefined}
         totalStoriesCount={stories.length}
       />
+
+      {isTestomgeving && (
+        <div className="bg-violet-100 border-b border-violet-300 text-violet-900 text-xs font-bold px-4 py-2 text-center">
+          🧪 Testversie: hier worden geen teksten of afbeeldingen bewaard. Resultaten gaan naar een aparte test-opslag.
+        </div>
+      )}
 
       {/* Library sync warning - only shown if server sync actually fails */}
       {librarySyncError && (
@@ -402,14 +389,6 @@ export default function App() {
           <div className="bg-red-50 border border-red-200 text-red-800 text-xs font-bold px-4 py-2.5 rounded-2xl flex items-center justify-between gap-3 flex-wrap">
             <span>⚠️ {librarySyncError}</span>
             <div className="flex items-center gap-2 shrink-0">
-              {canForceSyncToServer && (
-                <button
-                  onClick={handleForceSyncToServer}
-                  className="px-3 py-1.5 bg-red-600 hover:bg-red-700 text-white rounded-lg text-xs font-bold cursor-pointer whitespace-nowrap"
-                >
-                  Synchroniseer nu
-                </button>
-              )}
               <button
                 onClick={() => setLibrarySyncError(null)}
                 className="text-red-400 hover:text-red-700 cursor-pointer"
@@ -524,7 +503,7 @@ export default function App() {
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
               {filteredStories.map(story => {
-                const latestResult = results.find(r => r.storyId === story.id && r.studentName === studentName);
+                const latestResult = modus === 'leerling' ? results.find(r => r.storyId === story.id) : undefined;   // een leerling krijgt van de server enkel zijn eigen resultaten
                 return (
                   <StoryCard
                     key={story.id}
@@ -557,7 +536,8 @@ export default function App() {
           readingTimeSeconds={readingSession.durationSeconds}
           recordedAudioUrl={readingSession.audioUrl}
           onCompleteQuiz={handleCompleteQuiz}
-          onReturnToReading={() => setCurrentView('reading')}
+          onReturnToReading={() => { setTextViews(n => n + 1); setCurrentView('reading'); }}
+          onViewText={() => setTextViews(n => n + 1)}
         />
       )}
 
@@ -566,27 +546,16 @@ export default function App() {
         <ReportModal
           result={activeReportResult}
           teacherSettings={teacherSettings}
-          selectedTeachers={studentProfile.teachers || []}
           onClose={() => setActiveReportResult(null)}
           onSelectNewStory={() => {
             setActiveReportResult(null);
             setCurrentView('overview');
           }}
           onRetryStory={() => {
+            setTextViews(n => n + 1);
             setActiveReportResult(null);
             setCurrentView('reading');
           }}
-        />
-      )}
-
-      {/* Teacher Panel Password Gate */}
-      {isTeacherGateOpen && (
-        <TeacherPasswordGate
-          onSuccess={() => {
-            setIsTeacherGateOpen(false);
-            setIsTeacherStudioOpen(true);
-          }}
-          onClose={() => setIsTeacherGateOpen(false)}
         />
       )}
 

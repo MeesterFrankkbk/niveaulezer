@@ -46,3 +46,6 @@
   background: #a8a29e;
 }
 
+
+/* Via MELK staat bovenaan een balk (naam + Klaar): de navigatiebalk van de app schuift daaronder */
+#melk-balk ~ #root header.sticky { top: 50px; }
