@@ -97,6 +97,37 @@ export const TeacherStudio: React.FC<TeacherStudioProps> = ({
   const [isRestoringBackup, setIsRestoringBackup] = useState(false);
   const [backupError, setBackupError] = useState<string | null>(null);
 
+  // Stap 0: alleen-lezen gegevenscontrole
+  const [dataCheck, setDataCheck] = useState<any | null>(null);
+  const [isCheckingData, setIsCheckingData] = useState(false);
+  const [dataCheckError, setDataCheckError] = useState<string | null>(null);
+
+  const handleCheckData = async () => {
+    setIsCheckingData(true);
+    setDataCheckError(null);
+    try {
+      const response = await fetch('/api/check-data');
+      if (!response.ok) throw new Error('De controle is mislukt.');
+      setDataCheck(await response.json());
+    } catch (err: any) {
+      setDataCheckError(err.message || 'De controle is mislukt.');
+    } finally {
+      setIsCheckingData(false);
+    }
+  };
+
+  const handleExportResultsJSON = () => {
+    const blob = new Blob([JSON.stringify(results, null, 2)], { type: 'application/json;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `niveaulezer-resultaten-volledig-${new Date().toISOString().split('T')[0]}.json`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  };
+
   const handleClearAllStories = () => {
     const confirmed = window.confirm(
       `Dit verwijdert al je ${stories.length} teksten in één keer. Er wordt automatisch nog een back-up van de huidige staat bewaard, maar doe dit alleen als je zeker bent. Doorgaan?`
@@ -2019,6 +2050,61 @@ export const TeacherStudio: React.FC<TeacherStudioProps> = ({
                     Verwijder alle teksten
                   </button>
                 </div>
+              </div>
+
+              {/* Stap 0: gegevenscontrole (alleen lezen) en volledige resultaten-back-up */}
+              <div className="bg-white p-6 rounded-3xl border border-stone-200 mt-6">
+                <h4 className="text-sm font-bold text-stone-900 font-lexend mb-2 flex items-center gap-1.5">
+                  🔎 Gegevenscontrole (alleen lezen)
+                </h4>
+                <p className="text-xs text-stone-600 mb-4">
+                  Controleert of alle afbeeldingen en opnames waar je teksten en resultaten naar verwijzen echt op de server staan, en hoe de automatische back-ups eruitzien. Er wordt niets gewijzigd.
+                </p>
+                <div className="flex flex-wrap items-center gap-3">
+                  <button
+                    onClick={handleCheckData}
+                    disabled={isCheckingData}
+                    className="px-4 py-2 bg-stone-100 hover:bg-stone-200 disabled:opacity-60 text-stone-800 rounded-xl text-xs font-bold flex items-center gap-2 cursor-pointer"
+                  >
+                    <RefreshCw className={`w-4 h-4 ${isCheckingData ? 'animate-spin' : ''}`} />
+                    {isCheckingData ? 'Controleren...' : 'Controleer mijn gegevens'}
+                  </button>
+                  <button
+                    onClick={handleExportResultsJSON}
+                    className="px-4 py-2 bg-stone-100 hover:bg-stone-200 text-stone-800 rounded-xl text-xs font-bold flex items-center gap-2 cursor-pointer"
+                  >
+                    <Download className="w-4 h-4" />
+                    Download alle resultaten volledig (JSON, {results.length})
+                  </button>
+                </div>
+
+                {dataCheckError && (
+                  <p className="text-xs font-bold text-red-600 bg-red-50 border border-red-200 rounded-xl px-3 py-2 mt-3">{dataCheckError}</p>
+                )}
+
+                {dataCheck && (
+                  <div className="mt-4 space-y-2 text-xs text-stone-700">
+                    <p>📚 <b>{dataCheck.teksten.aantal}</b> teksten met samen <b>{dataCheck.teksten.vragen}</b> vragen.
+                      {dataCheck.teksten.zonderVragen.length > 0 && <span className="text-red-600 font-bold"> Zonder vragen: {dataCheck.teksten.zonderVragen.join(', ')}.</span>}
+                    </p>
+                    {dataCheck.teksten.zonderMoeilijkeWoorden.length > 0 && (
+                      <p className="text-amber-700">ℹ️ Zonder moeilijke woorden: {dataCheck.teksten.zonderMoeilijkeWoorden.join(', ')}.</p>
+                    )}
+                    <p className={dataCheck.afbeeldingen.ontbreken.length ? 'text-red-600 font-bold' : 'text-emerald-700 font-bold'}>
+                      🖼️ Afbeeldingen: {dataCheck.afbeeldingen.gebruiktInTeksten} gebruikt in teksten, {dataCheck.afbeeldingen.inOpslag} in de opslag.
+                      {dataCheck.afbeeldingen.ontbreken.length
+                        ? ` ${dataCheck.afbeeldingen.ontbreken.length} ONTBREKEN: ` + dataCheck.afbeeldingen.ontbreken.map((m: any) => m.title).join(', ')
+                        : ' Alle aanwezig ✓'}
+                    </p>
+                    <p className={dataCheck.opnames.ontbreken.length ? 'text-red-600 font-bold' : 'text-emerald-700 font-bold'}>
+                      🎙️ Opnames: {dataCheck.opnames.resultatenMetOpname} resultaten met opname, {dataCheck.opnames.inOpslag} in de opslag.
+                      {dataCheck.opnames.ontbreken.length ? ` ${dataCheck.opnames.ontbreken.length} ONTBREKEN.` : ' Alle aanwezig ✓'}
+                    </p>
+                    <p>📊 <b>{dataCheck.resultaten.aantal}</b> resultaten op de server.</p>
+                    <p>🕒 Back-ups van teksten: {dataCheck.backups.teksten.length} stuks, maar slechts <b>{dataCheck.backups.verschillendeVersiesTeksten}</b> verschillende versie(s). Back-ups van resultaten: {dataCheck.backups.resultaten.length} stuks, <b>{dataCheck.backups.verschillendeVersiesResultaten}</b> verschillende versie(s).</p>
+                    <p className="text-[11px] text-stone-400">Gelezen op {new Date(dataCheck.gelezenOp).toLocaleString('nl-BE')}. Je kan dit scherm kopiëren of er een screenshot van maken.</p>
+                  </div>
+                )}
               </div>
 
               {/* Automatic server-side backups */}
