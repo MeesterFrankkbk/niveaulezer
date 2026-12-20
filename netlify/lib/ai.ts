@@ -4,27 +4,41 @@ export const MODEL = 'gemini-3.6-flash';
 
 export async function vraagAI(apiKey: string, prompt: string, schema: any): Promise<any> {
   const ai = new GoogleGenAI({ apiKey });
-  const aanvraag = () => ai.models.generateContent({
+  // Weinig 'nadenken' (sneller) en een eigen tijdslimiet: Netlify breekt zelf af na 30 seconden.
+  const aanvraag = (denken = true) => ai.models.generateContent({
     model: MODEL,
     contents: prompt,
-    config: { responseMimeType: 'application/json', responseSchema: schema }
+    config: {
+      responseMimeType: 'application/json',
+      responseSchema: schema,
+      ...(denken ? { thinkingConfig: { thinkingLevel: 'LOW' as any } } : {}),
+      httpOptions: { timeout: 22000 }
+    }
   });
   let response;
   try {
     response = await aanvraag();
   } catch (e: any) {
-    // Tijdelijke drukte bij Google (503): één keer automatisch opnieuw proberen.
-    if (!overbelast(e)) throw e;
-    await new Promise(r => setTimeout(r, 1500));
-    response = await aanvraag();
+    if (status400Denken(e)) {
+      response = await aanvraag(false); // het model kent de instelling niet: zonder proberen
+    } else if (overbelast(e)) {
+      // Tijdelijke drukte bij Google (503): één keer automatisch opnieuw proberen.
+      await new Promise(r => setTimeout(r, 1500));
+      response = await aanvraag();
+    } else throw e;
   }
   return JSON.parse(response.text || '{}');
 }
 
+const status400Denken = (e: any) => (e?.status === 400 || e?.code === 400) && /thinking/i.test(e?.message || '');
+const teTraag = (e: any) => /abort|timeout|timed out|deadline/i.test(`${e?.name || ''} ${e?.message || ''}`);
 const overbelast = (error: any) => error?.status === 503 || error?.code === 503 || /UNAVAILABLE|high demand|overloaded/i.test(error?.message || '');
 
 export function aiFout(error: any, standaard: string): { status: number; melding: string } {
   const quota = error?.status === 429 || /RESOURCE_EXHAUSTED|quota/i.test(error?.message || '');
+  if (!quota && teTraag(error)) {
+    return { status: 504, melding: 'De AI-dienst van Google antwoordde niet op tijd. Dat is meestal tijdelijke drukte. Je tekst is niet verloren. Wacht even en probeer opnieuw, eventueel met een kortere tekst.' };
+  }
   if (!quota && overbelast(error)) {
     return { status: 503, melding: 'De AI-dienst van Google is nu even overbelast (dat gebeurt soms). Er is niets mis met je tekst of met de app. Wacht een minuutje en klik opnieuw.' };
   }
