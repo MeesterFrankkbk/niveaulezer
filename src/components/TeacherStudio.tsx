@@ -1,6 +1,7 @@
 import React, { useState, useRef, useMemo } from 'react';
 import { Story, AviLevel, TeacherSettings, StudentResult, DifficultWord, Question } from '../types';
 import { apiFetch } from '../utils/melk';
+import { voerAITaakUit } from '../utils/aitaak';
 import { controleerTekst } from '../utils/controle';
 import { maakNiveauHulp, meetBibliotheek } from '../utils/niveauhulp';
 import { bestaandeLabels, maakOpruimVoorstel, normaliseerLabels, pasOpruimingToe, tekstMetCode, volgendeCode, OpruimWijziging } from '../utils/codes';
@@ -97,6 +98,8 @@ export const TeacherStudio: React.FC<TeacherStudioProps> = ({
   const [plakTekst, setPlakTekst] = useState('');
   const [plakLevel, setPlakLevel] = useState<AviLevel | ''>('');
   const [plakBezig, setPlakBezig] = useState(false);
+  const [plakStatus, setPlakStatus] = useState('');
+  const [genStatus, setGenStatus] = useState('');
   const [plakFout, setPlakFout] = useState<string | null>(null);
   const [genCount, setGenCount] = useState(1);
   const [genResultaat, setGenResultaat] = useState<{ story: Story; gemeten: string; niveauVerschil: number; bijgestuurd: boolean }[]>([]);
@@ -603,29 +606,17 @@ export const TeacherStudio: React.FC<TeacherStudioProps> = ({
   const handleGenerateStory = async () => {
     setIsGenerating(true);
     setGenError(null);
+    setGenStatus('De AI is bezig… dit kan tot enkele minuten duren');
     setGenMelding(null);
     setGenResultaat([]);
 
     try {
-      const response = await apiFetch('/api/generate-story', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          level: genLevel,
-          theme: genTheme,
-          extraPrompt: genExtraPrompt,
-          count: genCount
-        })
-      });
-
-      if (!response.ok) {
-        const errBody = await response.json().catch(() => null);
-        throw new Error(errBody?.error || (response.status === 502 || response.status === 504 || response.status === 408
-          ? 'De server wachtte te lang op de AI (tijdelijke drukte bij Google, code ' + response.status + '). Wacht een minuut en klik opnieuw.'
-          : 'De server gaf geen bruikbaar antwoord (code ' + response.status + '). Dat gebeurt soms net na een nieuwe upload: wacht een minuut en probeer opnieuw.'));
-      }
-
-      const data = await response.json();
+      const data = await voerAITaakUit('generate-story', {
+        level: genLevel,
+        theme: genTheme,
+        extraPrompt: genExtraPrompt,
+        count: genCount
+      }, 'Wacht een minuut en klik opnieuw.', setGenStatus);
       const lijst: any[] = Array.isArray(data.stories) ? data.stories : (data.data ? [data.data] : []);
       if (!lijst.length) throw new Error('Geen bruikbare AI-respons ontvangen.');
 
@@ -670,19 +661,9 @@ export const TeacherStudio: React.FC<TeacherStudioProps> = ({
   const handlePlakVerwerk = async () => {
     setPlakBezig(true);
     setPlakFout(null);
+    setPlakStatus('De AI is bezig… dit kan tot enkele minuten duren');
     try {
-      const response = await apiFetch('/api/verwerk-tekst', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ rawText: plakTekst })
-      });
-      if (!response.ok) {
-        const errBody = await response.json().catch(() => null);
-        throw new Error(errBody?.error || (response.status === 502 || response.status === 504 || response.status === 408
-          ? 'De server wachtte te lang op de AI (tijdelijke drukte bij Google, code ' + response.status + '). Je tekst is niet verloren. Wacht een minuut en klik opnieuw.'
-          : 'De tekst kon niet verwerkt worden (code ' + response.status + '). Probeer het zo meteen opnieuw.'));
-      }
-      const d = (await response.json()).data;
+      const d = (await voerAITaakUit('verwerk-tekst', { rawText: plakTekst }, 'Je tekst is niet verloren. Wacht een minuut en klik opnieuw.', setPlakStatus)).data;
       if (!d?.content) throw new Error('Geen bruikbare tekst ontvangen.');
       const gemeten = calculateAviLevel(d.content).level;
       const level: AviLevel = plakLevel || gemeten;
@@ -1386,7 +1367,7 @@ export const TeacherStudio: React.FC<TeacherStudioProps> = ({
                     className="px-8 py-3.5 bg-amber-500 hover:bg-amber-600 text-white font-extrabold rounded-2xl shadow-lg transition-all active:scale-95 text-sm font-lexend flex items-center gap-2 cursor-pointer disabled:opacity-50"
                   >
                     {plakBezig ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
-                    <span>{plakBezig ? 'Bezig met verwerken...' : 'Verwerk tot concept'}</span>
+                    <span>{plakBezig ? (plakStatus || 'Bezig met verwerken...') : 'Verwerk tot concept'}</span>
                   </button>
                 </div>
               </div>
@@ -1485,7 +1466,7 @@ export const TeacherStudio: React.FC<TeacherStudioProps> = ({
                       className="px-8 py-3.5 bg-amber-500 hover:bg-amber-600 text-white font-extrabold rounded-2xl shadow-lg transition-all active:scale-95 text-sm font-lexend flex items-center gap-2 cursor-pointer disabled:opacity-50"
                     >
                       {isGenerating ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
-                      <span>{isGenerating ? 'Verhalen worden geschreven...' : (genCount > 1 ? `Schrijf ${genCount} concepten met AI` : 'Schrijf concept met AI')}</span>
+                      <span>{isGenerating ? (genStatus || 'Verhalen worden geschreven...') : (genCount > 1 ? `Schrijf ${genCount} concepten met AI` : 'Schrijf concept met AI')}</span>
                     </button>
                   </div>
                 </div>
