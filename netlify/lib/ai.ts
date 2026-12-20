@@ -4,8 +4,9 @@ export const MODEL = 'gemini-3.6-flash';
 
 /** Modellen in volgorde van voorkeur. Bij drukte (503), traagheid of een onbekend model probeert de app het volgende. */
 const MODELLEN = [MODEL, 'gemini-flash-latest', 'gemini-3.7-flash'];
-const TOTAAL_MS = 26000; // Netlify breekt zelf af na 30 seconden
-const PER_POGING_MS = 14000;
+const TOTAAL_MS = 28000; // Netlify breekt zelf af na 30 seconden
+const PER_POGING_MS = 13500;
+const MIN_POGING_MS = 10000; // Google weigert een kortere tijdslimiet (fout 400)
 
 export async function vraagAI(apiKey: string, prompt: string, schema: any): Promise<any> {
   const ai = new GoogleGenAI({ apiKey });
@@ -14,8 +15,8 @@ export async function vraagAI(apiKey: string, prompt: string, schema: any): Prom
   for (let i = 0; i < 4; i++) {
     const model = MODELLEN[i % MODELLEN.length];
     const rest = TOTAAL_MS - (Date.now() - start);
-    if (rest < 4000) break;
-    const timeout = Math.min(PER_POGING_MS, rest - 500);
+    if (rest < MIN_POGING_MS + 500) break;
+    const timeout = Math.max(MIN_POGING_MS, Math.min(PER_POGING_MS, rest - 500));
     const poging = (denken: boolean) => ai.models.generateContent({
       model,
       contents: prompt,
@@ -29,12 +30,17 @@ export async function vraagAI(apiKey: string, prompt: string, schema: any): Prom
     try {
       let response;
       try { response = await poging(true); }
-      catch (e: any) { if (status400Denken(e)) response = await poging(false); else throw e; }
+      catch (e: any) {
+        // Het model weigert de aanvraag (400)? Eerst zonder 'denken'-instelling proberen.
+        if (e?.status === 400 || e?.code === 400) { console.warn(`[AI] ${model}: 400, opnieuw zonder denk-instelling:`, String(e?.message || '').slice(0, 300)); response = await poging(false); }
+        else throw e;
+      }
       return JSON.parse(response.text || '{}');
     } catch (e: any) {
       laatsteFout = e;
+      console.warn(`[AI] ${model} mislukt na ${Date.now() - start} ms:`, e?.status || e?.code || '', String(e?.message || '').slice(0, 300));
       const quota = e?.status === 429 || /RESOURCE_EXHAUSTED|quota/i.test(e?.message || '');
-      const volgende = overbelast(e) || teTraag(e) || e?.status === 404 || e?.code === 404;
+      const volgende = overbelast(e) || teTraag(e) || [400, 404, 500].includes(e?.status) || [400, 404, 500].includes(e?.code);
       if (quota || !volgende) throw e; // andere fouten: meteen melden
     }
   }
