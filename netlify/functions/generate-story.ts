@@ -1,106 +1,97 @@
 import type { Handler } from '@netlify/functions';
-import { eisBeheerder } from '../lib/shared';
-import { GoogleGenAI, Type } from '@google/genai';
+import { eisBeheerder, json } from '../lib/shared';
+import { Type } from '@google/genai';
+import { aiFout, nettePunten, vraagAI, VRAAG_SCHEMA, WOORD_SCHEMA } from '../lib/ai';
+import { bijsturing, opdrachtNieuweTeksten } from '../lib/opdrachten';
+import { calculateAviLevel } from '../../src/utils/aviCalculator';
 
+// Een tekst wordt pas bijgestuurd als ze 3 of meer stappen (op de lijst Start, M3, E3, M4, E4, ...) naast het gewenste niveau ligt:
+// de leesindex is onder M5 richtinggevend en elke bijsturing kost een deel van het gratis dagquotum.
+const DREMPEL_BIJSTUREN = 3;
+const NIVEAUS = ['AVI Start', 'M3', 'E3', 'M4', 'E4', 'M5', 'E5', 'M6', 'E6', 'M7', 'E7', 'Plus'];
+
+/**
+ * Maakt 1 tot 3 nieuwe teksten (concepten) in één aanvraag. Het niveau wordt NIET door de AI beoordeeld maar
+ * door de leesindex van de app gemeten; ligt een tekst 3 of meer stappen ernaast, dan krijgt de AI één keer
+ * de kans om bij te sturen. Wat dan nog afwijkt, komt met een melding terug zodat de leerkracht beslist.
+ */
 export const handler: Handler = async (event) => {
-  if (event.httpMethod !== 'POST') {
-    return { statusCode: 405, body: JSON.stringify({ error: 'Method not allowed' }) };
-  }
-
-  // Enkel een beheerder van MELK mag de AI gebruiken (beschermt ook je gratis dagquotum).
+  if (event.httpMethod !== 'POST') return json(405, { error: 'Method not allowed' });
   const toegang = await eisBeheerder(event);
   if (toegang.fout) return toegang.fout;
 
   const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey) {
-    return {
-      statusCode: 400,
-      body: JSON.stringify({ error: 'GEMINI_API_KEY is niet ingesteld in de Netlify-omgevingsvariabelen.' })
-    };
-  }
+  if (!apiKey) return json(400, { error: 'GEMINI_API_KEY is niet ingesteld in de Netlify-omgevingsvariabelen.' });
 
   try {
-    const { level, theme, extraPrompt } = JSON.parse(event.body || '{}');
-    const ai = new GoogleGenAI({ apiKey });
+    const body = JSON.parse(event.body || '{}');
+    const level = NIVEAUS.includes(body.level) ? body.level : 'M4';
+    const theme = String(body.theme || 'Avontuur en vriendschap').slice(0, 200);
+    const extra = String(body.extraPrompt || '').slice(0, 600);
+    const aantal = Math.max(1, Math.min(3, Number(body.count) || 1));
 
-    const prompt = `Je bent een bekroonde Vlaamse kinderboekenauteur en onderwijzer.
-Schrijf een fantastisch, spannend of grappig kinderverhaal speciaal geschreven op het AVI-niveau: "${level || 'M4'}".
-Thema: "${theme || 'Avontuur en vriendschap'}".
-${extraPrompt ? `Extra wensen van de leerkracht: "${extraPrompt}"` : ''}
-
-Richtlijnen voor AVI-niveaus:
-- AVI Start/M3: Zeer korte zinnen (3-5 woorden), eenlettergrepige klankzuivere woorden, herhaling.
-- E3/M4: Zinnen van 6-8 woorden, bekende samengestelde woorden.
-- E4/M5: Zinnen van 8-12 woorden, rijke beschrijvingen, enkele langere woorden.
-- E5/M6: Gevarieerde zinsbouw, bijzinnen, levendige dialogen en humor.
-- E6/E7/Plus: Uitdagende woordenschat, diepere verhaallijn en thema's.
-
-Genereer:
-1. Een pakkende titel.
-2. Een verhaaltje van ongeveer 100-250 woorden (passend bij het niveau).
-3. 3-4 moeilijke woorden met eenvoudige uitleg, voorbeeldzin, emoji en lettergrepen.
-4. 3 meerkeuzevragen (Hot Potatoes stijl) met 4 opties, het juiste antwoord (0-3) en vriendelijke feedback.
-5. Een passende Unsplash keyword zoekterm voor een illustratie.`;
-
-    const response = await ai.models.generateContent({
-      model: 'gemini-3.6-flash',
-      contents: prompt,
-      config: {
-        responseMimeType: 'application/json',
-        responseSchema: {
-          type: Type.OBJECT,
-          properties: {
-            title: { type: Type.STRING },
-            category: { type: Type.STRING },
-            content: { type: Type.STRING },
-            imageKeyword: { type: Type.STRING },
-            difficultWords: {
-              type: Type.ARRAY,
-              items: {
-                type: Type.OBJECT,
-                properties: {
-                  word: { type: Type.STRING },
-                  definition: { type: Type.STRING },
-                  example: { type: Type.STRING },
-                  emoji: { type: Type.STRING },
-                  syllableSplit: { type: Type.STRING }
-                },
-                required: ['word', 'definition']
-              }
+    const schema = {
+      type: Type.OBJECT,
+      properties: {
+        stories: {
+          type: Type.ARRAY,
+          items: {
+            type: Type.OBJECT,
+            properties: {
+              title: { type: Type.STRING },
+              content: { type: Type.STRING },
+              labels: { type: Type.ARRAY, items: { type: Type.STRING } },
+              difficultWords: { type: Type.ARRAY, items: WOORD_SCHEMA(Type) },
+              questions: { type: Type.ARRAY, items: VRAAG_SCHEMA(Type) }
             },
-            questions: {
-              type: Type.ARRAY,
-              items: {
-                type: Type.OBJECT,
-                properties: {
-                  id: { type: Type.STRING },
-                  question: { type: Type.STRING },
-                  options: { type: Type.ARRAY, items: { type: Type.STRING } },
-                  correctIndex: { type: Type.INTEGER },
-                  explanation: { type: Type.STRING },
-                  type: { type: Type.STRING }
-                },
-                required: ['question', 'options', 'correctIndex', 'explanation']
-              }
-            }
-          },
-          required: ['title', 'category', 'content', 'difficultWords', 'questions']
+            required: ['title', 'content', 'difficultWords', 'questions']
+          }
+        }
+      },
+      required: ['stories']
+    };
+
+    const maak = async (n: number, extraTekst = '') => {
+      const raw = await vraagAI(apiKey, opdrachtNieuweTeksten(level, theme, extra, n) + extraTekst, schema);
+      return (Array.isArray(raw?.stories) ? raw.stories : []).filter((s: any) => s && String(s.content || '').trim());
+    };
+    const afstand = (tekst: string) => {
+      const m = calculateAviLevel(tekst);
+      return { gemeten: m.level, verschil: Math.abs(NIVEAUS.indexOf(m.level) - NIVEAUS.indexOf(level)), zinslengte: m.avgSentenceLength };
+    };
+
+    let stories = (await maak(aantal)).slice(0, aantal);
+    const resultaat: any[] = [];
+    for (const s of stories) {
+      let cur = s;
+      let meting = afstand(String(cur.content));
+      let bijgestuurd = false;
+      if (meting.verschil >= DREMPEL_BIJSTUREN) {
+        const nieuw = await maak(1, bijsturing(level, meting.gemeten, meting.zinslengte)).catch(() => []);
+        if (nieuw[0]) {
+          const m2 = afstand(String(nieuw[0].content));
+          if (m2.verschil < meting.verschil) { cur = nieuw[0]; meting = m2; }
+          bijgestuurd = true;
         }
       }
-    });
-
-    const parsed = JSON.parse(response.text || '{}');
-    return { statusCode: 200, body: JSON.stringify({ success: true, data: parsed }) };
+      const { woorden, vragen } = nettePunten(cur);
+      resultaat.push({
+        title: String(cur.title || '').trim().replace(/\.\s*$/, ''),
+        content: String(cur.content).trim(),
+        labels: (Array.isArray(cur.labels) ? cur.labels : []).map((l: any) => String(l).trim()).filter(Boolean).slice(0, 2),
+        difficultWords: woorden,
+        questions: vragen,
+        gemeten: meting.gemeten,
+        niveauVerschil: meting.verschil,
+        bijgestuurd
+      });
+    }
+    if (!resultaat.length) return json(502, { error: 'De AI gaf geen bruikbare tekst terug. Probeer het opnieuw.' });
+    // 'data' blijft de eerste tekst (oude vorm), 'stories' bevat ze allemaal.
+    return json(200, { success: true, data: resultaat[0], stories: resultaat });
   } catch (error: any) {
     console.error('Error generating story:', error);
-    const isQuotaError = error.status === 429 || /RESOURCE_EXHAUSTED|quota/i.test(error.message || '');
-    return {
-      statusCode: isQuotaError ? 429 : 500,
-      body: JSON.stringify({
-        error: isQuotaError
-          ? 'De gratis dagelijkse limiet van de AI-dienst is bereikt. Probeer het morgen opnieuw, of schakel in Google AI Studio over naar het betaalde niveau voor meer ruimte.'
-          : (error.message || 'Fout bij het genereren van het verhaal.')
-      })
-    };
+    const f = aiFout(error, 'Fout bij het genereren van het verhaal.');
+    return json(f.status, { error: f.melding });
   }
 };

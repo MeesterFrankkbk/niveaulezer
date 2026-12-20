@@ -8,6 +8,7 @@ export type AviLevel =
   | 'E5' 
   | 'M6' 
   | 'E6' 
+  | 'M7'
   | 'E7' 
   | 'Plus';
 
@@ -46,6 +47,8 @@ export interface Story {
   themeColor?: string;
   /** 'concept' = nog niet zichtbaar voor leerlingen. Leeg of 'goedgekeurd' = zichtbaar (alle oude teksten). */
   status?: 'concept' | 'goedgekeurd';
+  /** Optioneel (nog niet in gebruik door leerlingen): verhaal, informatief, brief, instructie, dialoog, gedicht. Leeg = verhaal/niet ingevuld. */
+  tekstsoort?: string;
 }
 
 export interface StudentResult {

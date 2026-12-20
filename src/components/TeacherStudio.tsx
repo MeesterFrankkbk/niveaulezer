@@ -1,6 +1,8 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useMemo } from 'react';
 import { Story, AviLevel, TeacherSettings, StudentResult, DifficultWord, Question } from '../types';
 import { apiFetch } from '../utils/melk';
+import { controleerTekst } from '../utils/controle';
+import { maakNiveauHulp, meetBibliotheek } from '../utils/niveauhulp';
 import { bestaandeLabels, maakOpruimVoorstel, normaliseerLabels, pasOpruimingToe, tekstMetCode, volgendeCode, OpruimWijziging } from '../utils/codes';
 import { calculateAviLevel, AVI_COLORS, stripInlineImages } from '../utils/aviCalculator';
 import { 
@@ -53,7 +55,7 @@ export const TeacherStudio: React.FC<TeacherStudioProps> = ({
   onClose,
   onBevestigBewaard
 }) => {
-  const [activeTab, setActiveTab] = useState<'import' | 'generator' | 'editor' | 'results' | 'settings'>('import');
+  const [activeTab, setActiveTab] = useState<'import' | 'plakken' | 'generator' | 'editor' | 'results' | 'settings'>('import');
   
   // Import tab state
   const [importUrl, setImportUrl] = useState('');
@@ -90,6 +92,16 @@ export const TeacherStudio: React.FC<TeacherStudioProps> = ({
   const [editorCode, setEditorCode] = useState('');
   const [editorCategory, setEditorCategory] = useState('');
   const [editorConcept, setEditorConcept] = useState(false);
+  const [editorTekstsoort, setEditorTekstsoort] = useState('');
+  // Tekst plakken / reeks concepten
+  const [plakTekst, setPlakTekst] = useState('');
+  const [plakLevel, setPlakLevel] = useState<AviLevel | ''>('');
+  const [plakBezig, setPlakBezig] = useState(false);
+  const [plakFout, setPlakFout] = useState<string | null>(null);
+  const [genCount, setGenCount] = useState(1);
+  const [genResultaat, setGenResultaat] = useState<{ story: Story; gemeten: string; niveauVerschil: number; bijgestuurd: boolean }[]>([]);
+  const [genMelding, setGenMelding] = useState<string | null>(null);
+  const [aiOpmerkingen, setAiOpmerkingen] = useState<string[]>([]);
   const [opruimBezig, setOpruimBezig] = useState(false);
   const [opruimMelding, setOpruimMelding] = useState<string | null>(null);
   const [opruimVoorstel, setOpruimVoorstel] = useState<{ wijzigingen: OpruimWijziging[]; blijftDubbel: { code: string; titels: string[] }[] } | null>(null);
@@ -353,10 +365,11 @@ export const TeacherStudio: React.FC<TeacherStudioProps> = ({
   const [className, setClassName] = useState(teacherSettings.className);
   const [settingsSaved, setSettingsSaved] = useState(false);
 
-  const aviLevels: AviLevel[] = ['AVI Start', 'M3', 'E3', 'M4', 'E4', 'M5', 'E5', 'M6', 'E6', 'E7', 'Plus'];
+  const aviLevels: AviLevel[] = ['AVI Start', 'M3', 'E3', 'M4', 'E4', 'M5', 'E5', 'M6', 'E6', 'M7', 'E7', 'Plus'];
 
   // Quick live readability calculation
   const liveMetrics = calculateAviLevel(editorContent);
+  const bibliotheekMetingen = useMemo(() => meetBibliotheek(stories), [stories]);
 
   // Import Hot Potatoes
   const handleImportHotPotatoes = async () => {
@@ -590,6 +603,8 @@ export const TeacherStudio: React.FC<TeacherStudioProps> = ({
   const handleGenerateStory = async () => {
     setIsGenerating(true);
     setGenError(null);
+    setGenMelding(null);
+    setGenResultaat([]);
 
     try {
       const response = await apiFetch('/api/generate-story', {
@@ -598,7 +613,8 @@ export const TeacherStudio: React.FC<TeacherStudioProps> = ({
         body: JSON.stringify({
           level: genLevel,
           theme: genTheme,
-          extraPrompt: genExtraPrompt
+          extraPrompt: genExtraPrompt,
+          count: genCount
         })
       });
 
@@ -608,28 +624,38 @@ export const TeacherStudio: React.FC<TeacherStudioProps> = ({
       }
 
       const data = await response.json();
-      if (data.data) {
-        const gen = data.data;
-        const newStory: Story = {
-          id: `story-ai-${Date.now()}`,
-          code: volgendeCode(genLevel, stories),
+      const lijst: any[] = Array.isArray(data.stories) ? data.stories : (data.data ? [data.data] : []);
+      if (!lijst.length) throw new Error('Geen bruikbare AI-respons ontvangen.');
+
+      // Alles wordt een CONCEPT met een unieke code en zonder omslagfoto: jij keurt goed.
+      const gebruikteCodes: string[] = [];
+      const labelsBekend = bestaandeLabels(stories);
+      const gemaakt = lijst.map((gen, idx) => {
+        const code = volgendeCode(genLevel, stories, gebruikteCodes);
+        gebruikteCodes.push(code);
+        const aantalWoorden = stripInlineImages(gen.content).split(/\s+/).filter(Boolean).length;
+        const story: Story = {
+          id: `story-ai-${Date.now()}-${idx}`,
+          code,
           title: gen.title,
           level: genLevel,
-          category: normaliseerLabels(gen.category || genTheme || '', bestaandeLabels(stories)),
-          status: 'concept',
+          category: normaliseerLabels((gen.labels || []).join(', '), labelsBekend),
           content: gen.content,
-          image: `https://images.unsplash.com/photo-1516979187457-637abb4f9353?w=800&auto=format&fit=crop&q=80`,
-          readingTimeMinutes: Math.max(1, Math.round(gen.content.split(/\s+/).length / 70)),
-          wordCount: gen.content.split(/\s+/).length,
+          readingTimeMinutes: Math.max(1, Math.round(aantalWoorden / 75)),
+          wordCount: aantalWoorden,
           difficultWords: gen.difficultWords || [],
           questions: gen.questions || [],
+          status: 'concept',
           createdDate: new Date().toISOString().split('T')[0]
         };
-
-        onSaveStory(newStory);
-        // Open in editor for teacher to review
-        openInEditor(newStory);
-      }
+        return { story, gemeten: gen.gemeten as string, niveauVerschil: Number(gen.niveauVerschil) || 0, bijgestuurd: !!gen.bijgestuurd };
+      });
+      gemaakt.forEach(g => onSaveStory(g.story));
+      setGenResultaat(gemaakt);
+      const r = onBevestigBewaard ? await onBevestigBewaard() : { ok: true };
+      setGenMelding(r.ok
+        ? `${gemaakt.length} concept(en) gemaakt en bewaard (door de server bevestigd). Leerlingen zien ze pas na jouw goedkeuring.`
+        : `Let op: de concepten zijn NIET op de server bewaard. ${r.fout || ''}`);
     } catch (err: any) {
       console.error(err);
       setGenError(err.message || 'Kon verhaal niet genereren met AI.');
@@ -638,13 +664,61 @@ export const TeacherStudio: React.FC<TeacherStudioProps> = ({
     }
   };
 
-  const openInEditor = (story?: Story) => {
+  // Een aangeleverde tekst (mag rommelig zijn) omzetten in een concept
+  const handlePlakVerwerk = async () => {
+    setPlakBezig(true);
+    setPlakFout(null);
+    try {
+      const response = await apiFetch('/api/verwerk-tekst', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ rawText: plakTekst })
+      });
+      if (!response.ok) {
+        const errBody = await response.json().catch(() => null);
+        throw new Error(errBody?.error || 'De tekst kon niet verwerkt worden.');
+      }
+      const d = (await response.json()).data;
+      if (!d?.content) throw new Error('Geen bruikbare tekst ontvangen.');
+      const gemeten = calculateAviLevel(d.content).level;
+      const level: AviLevel = plakLevel || gemeten;
+      const aantalWoorden = stripInlineImages(d.content).split(/\s+/).filter(Boolean).length;
+      const story: Story = {
+        id: `story-plak-${Date.now()}`,
+        code: volgendeCode(level, stories),
+        title: d.title || 'Nieuwe tekst',
+        level,
+        category: '',
+        content: d.content,
+        readingTimeMinutes: Math.max(1, Math.round(aantalWoorden / 75)),
+        wordCount: aantalWoorden,
+        difficultWords: d.difficultWords || [],
+        questions: d.questions || [],
+        status: 'concept',
+        createdDate: new Date().toISOString().split('T')[0]
+      };
+      onSaveStory(story);
+      const r = onBevestigBewaard ? await onBevestigBewaard() : { ok: true };
+      const opm: string[] = [...(d.opmerkingen || [])];
+      if (!r.ok) opm.unshift(`Let op: het concept is NIET op de server bewaard. ${r.fout || ''}`);
+      setPlakTekst('');
+      openInEditor(story, opm);
+    } catch (err: any) {
+      setPlakFout(err.message || 'De tekst kon niet verwerkt worden.');
+    } finally {
+      setPlakBezig(false);
+    }
+  };
+
+  const openInEditor = (story?: Story, opmerkingen: string[] = []) => {
+    setAiOpmerkingen(opmerkingen);
     if (story) {
       setEditingStory(story);
       setEditorTitle(story.title);
       setEditorCode(story.code);
       setEditorCategory(story.category || '');
       setEditorConcept(story.status === 'concept');
+      setEditorTekstsoort(story.tekstsoort || '');
       setEditorContent(story.content);
       setEditorImage(story.image || '');
       setEditorLevel(story.level);
@@ -656,6 +730,7 @@ export const TeacherStudio: React.FC<TeacherStudioProps> = ({
       setEditorCode(''); // leeg = automatisch een unieke code (bv. M4-024) bij het bewaren
       setEditorCategory('');
       setEditorConcept(false);
+      setEditorTekstsoort('');
       setEditorContent('');
       setEditorImage('https://images.unsplash.com/photo-1512820790803-83ca734da794?w=800&auto=format&fit=crop&q=80');
       setEditorLevel('M4');
@@ -698,6 +773,7 @@ export const TeacherStudio: React.FC<TeacherStudioProps> = ({
       wordCount: aantalWoorden,
       difficultWords: editorDiffWords,
       questions: editorQuestions,
+      ...(editorTekstsoort ? { tekstsoort: editorTekstsoort } : {}),
       status: editorConcept ? 'concept' : (editingStory?.status === 'concept' ? 'goedgekeurd' : editingStory?.status),
       createdDate: editingStory?.createdDate || new Date().toISOString().split('T')[0]
     };
@@ -1035,6 +1111,15 @@ export const TeacherStudio: React.FC<TeacherStudioProps> = ({
           </button>
 
           <button
+            onClick={() => setActiveTab('plakken')}
+            className={`px-4 py-2 rounded-xl transition-all flex items-center gap-2 cursor-pointer ${
+              activeTab === 'plakken' ? 'bg-white text-stone-900 shadow-xs' : 'text-stone-600 hover:text-stone-900'
+            }`}
+          >
+            <Upload className="w-4 h-4 text-amber-600" />
+            Tekst plakken
+          </button>
+          <button
             onClick={() => setActiveTab('generator')}
             className={`px-4 py-2 rounded-xl transition-all flex items-center gap-2 cursor-pointer ${
               activeTab === 'generator' ? 'bg-white text-stone-900 shadow-xs' : 'text-stone-600 hover:text-stone-900'
@@ -1257,6 +1342,53 @@ export const TeacherStudio: React.FC<TeacherStudioProps> = ({
           )}
 
           {/* TAB 2: AI STORY GENERATOR */}
+          {activeTab === 'plakken' && (
+            <div className="max-w-3xl mx-auto space-y-6">
+              <div className="bg-white p-6 rounded-3xl border border-amber-200 shadow-xs">
+                <h3 className="text-lg font-bold text-stone-900 font-lexend flex items-center gap-2 mb-2">
+                  <Upload className="w-5 h-5 text-amber-600" />
+                  Plak een aangeleverde tekst
+                </h3>
+                <p className="text-xs text-stone-600 leading-relaxed mb-4">
+                  Plak hier alles wat een collega (of jijzelf) aanleverde: titel, tekst, moeilijke woorden en vragen, ook als het niet helemaal volgens het format is. De leestekst blijft <strong>letterlijk ongewijzigd</strong>. De app haalt de onderdelen eruit, vult aan wat ontbreekt (woorden, vragen) en zet alles in een <strong>concept</strong>. Daarna zie je een controlelijst van wat je nog moet nakijken.
+                </p>
+                {plakFout && (
+                  <div className="p-3 mb-4 bg-red-50 text-red-700 text-xs rounded-xl border border-red-200">{plakFout}</div>
+                )}
+                <textarea
+                  rows={14}
+                  value={plakTekst}
+                  onChange={(e) => setPlakTekst(e.target.value)}
+                  placeholder={'Titel\n\nDe tekst, in alinea\'s...\n\nEnkele moeilijke woorden\nwoord: uitleg | voorbeeldzin\n\nVraag: ...\nA) ...\n*B) ...\nC) ...\nD) ...'}
+                  className="w-full p-3 bg-stone-50 border border-stone-200 rounded-2xl text-sm outline-hidden focus:ring-2 focus:ring-amber-500 font-mono"
+                />
+                <div className="flex flex-wrap items-end justify-between gap-4 mt-4">
+                  <div>
+                    <label className="block text-xs font-bold text-stone-700 uppercase tracking-wider mb-1">
+                      Niveau (optioneel)
+                    </label>
+                    <select
+                      value={plakLevel}
+                      onChange={(e) => setPlakLevel(e.target.value as AviLevel | '')}
+                      className="p-2.5 bg-stone-50 border border-stone-200 rounded-xl text-sm font-bold"
+                    >
+                      <option value="">Laat de app het berekenen</option>
+                      {aviLevels.map(lvl => <option key={lvl} value={lvl}>{lvl}</option>)}
+                    </select>
+                  </div>
+                  <button
+                    onClick={handlePlakVerwerk}
+                    disabled={plakBezig || plakTekst.trim().length < 40}
+                    className="px-8 py-3.5 bg-amber-500 hover:bg-amber-600 text-white font-extrabold rounded-2xl shadow-lg transition-all active:scale-95 text-sm font-lexend flex items-center gap-2 cursor-pointer disabled:opacity-50"
+                  >
+                    {plakBezig ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
+                    <span>{plakBezig ? 'Bezig met verwerken...' : 'Verwerk tot concept'}</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
           {activeTab === 'generator' && (
             <div className="max-w-3xl mx-auto space-y-6">
               <div className="bg-white p-6 rounded-3xl border border-amber-200 shadow-xs">
@@ -1265,7 +1397,7 @@ export const TeacherStudio: React.FC<TeacherStudioProps> = ({
                   Genereer een Nieuw Verhaal op Maat
                 </h3>
                 <p className="text-xs text-stone-600 mb-6">
-                  Selecteer het gewenste AVI-niveau en een thema. De AI maakt een compleet verhaaltje met 3-4 moeilijke woorden (met uitleg) en meerkeuzevragen!
+                  Selecteer het gewenste AVI-niveau en een thema. De AI maakt complete verhaaltjes met moeilijke woorden (met uitleg) en meerkeuzevragen. Alles komt als <strong>concept</strong> in je bibliotheek: leerlingen zien het pas na jouw goedkeuring.
                 </p>
 
                 {genError && (
@@ -1323,6 +1455,25 @@ export const TeacherStudio: React.FC<TeacherStudioProps> = ({
                     />
                   </div>
 
+                  <div>
+                    <label className="block text-xs font-bold text-stone-700 uppercase tracking-wider mb-2">
+                      Aantal teksten in één keer
+                    </label>
+                    <div className="flex gap-2">
+                      {[1, 2, 3].map(n => (
+                        <button
+                          key={n}
+                          type="button"
+                          onClick={() => setGenCount(n)}
+                          className={`px-4 py-1.5 rounded-xl text-xs font-bold font-lexend cursor-pointer ${genCount === n ? 'bg-amber-500 text-white' : 'bg-stone-100 text-stone-700 hover:bg-stone-200'}`}
+                        >
+                          {n}
+                        </button>
+                      ))}
+                    </div>
+                    <p className="text-[11px] text-stone-500 mt-1">De gratis AI heeft een dagelijkse limiet. Meerdere teksten in één aanvraag zijn zuiniger dan na elkaar.</p>
+                  </div>
+
                   <div className="flex justify-end">
                     <button
                       onClick={handleGenerateStory}
@@ -1330,11 +1481,31 @@ export const TeacherStudio: React.FC<TeacherStudioProps> = ({
                       className="px-8 py-3.5 bg-amber-500 hover:bg-amber-600 text-white font-extrabold rounded-2xl shadow-lg transition-all active:scale-95 text-sm font-lexend flex items-center gap-2 cursor-pointer disabled:opacity-50"
                     >
                       {isGenerating ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
-                      <span>{isGenerating ? 'Verhaal wordt geschreven...' : 'Schrijf verhaal met AI'}</span>
+                      <span>{isGenerating ? 'Verhalen worden geschreven...' : (genCount > 1 ? `Schrijf ${genCount} concepten met AI` : 'Schrijf concept met AI')}</span>
                     </button>
                   </div>
                 </div>
               </div>
+            </div>
+          )}
+
+          {activeTab === 'generator' && (genMelding || genResultaat.length > 0) && (
+            <div className="max-w-3xl mx-auto mt-6 space-y-3">
+              {genMelding && (
+                <p className={`text-xs font-bold rounded-xl px-3 py-2 ${genMelding.startsWith('Let op') ? 'text-red-700 bg-red-50 border border-red-200' : 'text-emerald-800 bg-emerald-50 border border-emerald-200'}`}>{genMelding}</p>
+              )}
+              {genResultaat.map(g => (
+                <div key={g.story.id} className="bg-white border border-stone-200 rounded-2xl px-4 py-3 flex items-center justify-between gap-3">
+                  <div className="text-xs text-stone-700">
+                    <strong className="text-sm">{g.story.title}</strong>
+                    <span className="block">Code {g.story.code} · gekozen niveau {g.story.level} · berekend niveau {g.gemeten}
+                      {g.niveauVerschil >= 3 ? ' (ver uit elkaar, nakijken)' : ''}{g.bijgestuurd ? ' · eenmaal bijgestuurd' : ''}</span>
+                  </div>
+                  <button type="button" onClick={() => openInEditor(g.story)} className="px-4 py-2 bg-amber-500 hover:bg-amber-600 text-white text-xs font-extrabold rounded-xl cursor-pointer whitespace-nowrap">
+                    Nakijken
+                  </button>
+                </div>
+              ))}
             </div>
           )}
 
@@ -1351,10 +1522,11 @@ export const TeacherStudio: React.FC<TeacherStudioProps> = ({
 
                   {/* Live Readability Metric */}
                   <div className="flex items-center gap-2 bg-amber-50 border border-amber-200 px-3 py-1.5 rounded-2xl">
-                    <span className="text-xs text-amber-800 font-medium">Berekend niveau:</span>
+                    <span className="text-xs text-amber-800 font-medium">Geschat niveau:</span>
                     <span className="px-2 py-0.5 bg-amber-500 text-white font-black rounded-lg text-xs font-lexend">
                       {liveMetrics.level}
                     </span>
+                    <span className="text-[11px] text-amber-800">({liveMetrics.bereik[0]} tot {liveMetrics.bereik[1]})</span>
                   </div>
                 </div>
 
@@ -1496,6 +1668,20 @@ export const TeacherStudio: React.FC<TeacherStudioProps> = ({
                   </div>
                   <div>
                     <label className="block text-xs font-bold text-stone-700 uppercase tracking-wider mb-1">
+                      Tekstsoort (optioneel)
+                    </label>
+                    <select
+                      value={editorTekstsoort}
+                      onChange={(e) => setEditorTekstsoort(e.target.value)}
+                      className="w-full p-2.5 bg-stone-50 border border-stone-200 rounded-xl text-sm"
+                    >
+                      <option value="">(niet ingevuld)</option>
+                      {['Verhaal', 'Informatief', 'Brief of mail', 'Instructie', 'Dialoog', 'Gedicht', 'Mop of raadsel'].map(t => <option key={t} value={t}>{t}</option>)}
+                    </select>
+                    <p className="text-[11px] text-stone-500 mt-1">Leerlingen zien dit nog niet. Het ligt klaar voor later.</p>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-stone-700 uppercase tracking-wider mb-1">
                       Zichtbaarheid
                     </label>
                     <label className="flex items-start gap-2 p-2.5 bg-stone-50 border border-stone-200 rounded-xl text-sm cursor-pointer">
@@ -1554,6 +1740,40 @@ export const TeacherStudio: React.FC<TeacherStudioProps> = ({
                     />
                   </div>
                 </div>
+
+                {/* Niveau-hulp */}
+                {editorContent.trim().length > 30 && (() => {
+                  const h = maakNiveauHulp(editorContent, editorLevel, bibliotheekMetingen, editingStory?.id);
+                  return (
+                    <details className="mb-6 rounded-2xl border border-amber-200 bg-amber-50/50 px-4 py-3 text-xs text-stone-800">
+                      <summary className="cursor-pointer font-bold font-lexend">
+                        📏 Niveau-hulp: schatting {h.schatting.level} (waarschijnlijk {h.schatting.bereik[0]} tot {h.schatting.bereik[1]})
+                      </summary>
+                      <div className="mt-3 space-y-2">
+                        <p>{h.advies}</p>
+                        <p className="text-stone-600">
+                          Deze tekst: gemiddeld <strong>{h.schatting.avgSentenceLength}</strong> woorden per zin, <strong>{h.schatting.gemLettergrepen}</strong> lettergrepen per woord, <strong>{h.langeWoorden}%</strong> woorden met 3 of meer lettergrepen.
+                          {h.typisch && (<> Je andere {editorLevel}-teksten ({h.typisch.aantal}): <strong>{h.typisch.zinslengte}</strong> woorden per zin, <strong>{h.typisch.lettergrepen}</strong> lettergrepen, <strong>{h.typisch.langeWoorden}%</strong> lange woorden.</>)}
+                        </p>
+                        {h.langsteZinnen.length > 0 && (
+                          <div>
+                            <p className="font-bold">Lange zinnen (kort ze in als de tekst te moeilijk is):</p>
+                            <ul className="list-disc pl-5 space-y-0.5">
+                              {h.langsteZinnen.map((z, i) => <li key={i}>({z.woorden} woorden) {z.tekst.length > 140 ? z.tekst.slice(0, 140) + '…' : z.tekst}</li>)}
+                            </ul>
+                          </div>
+                        )}
+                        {h.lastigeWoorden.length > 0 && (
+                          <p><span className="font-bold">Woorden met 4 of meer lettergrepen:</span> {h.lastigeWoorden.join(', ')}</p>
+                        )}
+                        {h.lijktOp.length > 0 && (
+                          <p><span className="font-bold">Lijkt het meest op:</span> {h.lijktOp.map(l => `${l.title} (${l.level})`).join(' · ')}</p>
+                        )}
+                        <p className="text-[11px] text-stone-500">Het niveau is een schatting, gekalibreerd op {h.schatting.confidence}% van je bibliotheek binnen één stap. Het echte niveau blijkt pas als leerlingen de tekst lezen.</p>
+                      </div>
+                    </details>
+                  );
+                })()}
 
                 {/* Difficult words manager */}
                 <div className="mb-6 p-4 bg-stone-50 rounded-2xl border border-stone-200">
@@ -1795,6 +2015,26 @@ export const TeacherStudio: React.FC<TeacherStudioProps> = ({
                     </div>
                   </details>
                 </div>
+
+                {/* Controlelijst voor je goedkeurt */}
+                {editorContent.trim() && (() => {
+                  const punten = controleerTekst({ title: editorTitle, content: editorContent, level: editorLevel, difficultWords: editorDiffWords, questions: editorQuestions, image: editorImage.trim() || undefined });
+                  const alles = [...aiOpmerkingen.map(t => ({ ernst: 'let-op' as const, tekst: t })), ...punten];
+                  return (
+                    <div className={`mb-6 rounded-2xl border px-4 py-3 text-xs ${alles.length === 0 ? 'bg-emerald-50 border-emerald-200 text-emerald-900' : 'bg-amber-50 border-amber-200 text-stone-800'}`}>
+                      <p className="font-bold font-lexend mb-1">
+                        {alles.length === 0 ? '✅ Controle: alles lijkt in orde' : `📝 Controle voor je goedkeurt (${alles.length})`}
+                      </p>
+                      {alles.length > 0 && (
+                        <ul className="space-y-1">
+                          {alles.map((p, i) => (
+                            <li key={i} className={p.ernst === 'fout' ? 'text-red-700 font-bold' : ''}>{p.ernst === 'fout' ? '⛔ ' : '• '}{p.tekst}</li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                  );
+                })()}
 
                 {/* Save button */}
                 <div className="flex justify-between items-center pt-4 border-t border-stone-100">

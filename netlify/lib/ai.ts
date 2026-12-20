@@ -1,0 +1,77 @@
+import { GoogleGenAI } from '@google/genai';
+
+export const MODEL = 'gemini-3.6-flash';
+
+export async function vraagAI(apiKey: string, prompt: string, schema: any): Promise<any> {
+  const ai = new GoogleGenAI({ apiKey });
+  const response = await ai.models.generateContent({
+    model: MODEL,
+    contents: prompt,
+    config: { responseMimeType: 'application/json', responseSchema: schema }
+  });
+  return JSON.parse(response.text || '{}');
+}
+
+export function aiFout(error: any, standaard: string): { status: number; melding: string } {
+  const quota = error?.status === 429 || /RESOURCE_EXHAUSTED|quota/i.test(error?.message || '');
+  return {
+    status: quota ? 429 : 500,
+    melding: quota
+      ? 'De gratis dagelijkse limiet van de AI-dienst is bereikt. Probeer het morgen opnieuw, of schakel in Google AI Studio over naar het betaalde niveau voor meer ruimte.'
+      : (error?.message || standaard)
+  };
+}
+
+/** Maakt van AI-uitvoer nette woorden en vragen (vaste vorm, nooit crash op ontbrekende velden). */
+export function nettePunten(raw: any) {
+  const woorden = (Array.isArray(raw?.difficultWords) ? raw.difficultWords : [])
+    .filter((w: any) => w && String(w.word || '').trim())
+    .map((w: any) => ({
+      word: String(w.word).trim(),
+      definition: String(w.definition || '').trim(),
+      example: w.example ? String(w.example).trim() : undefined,
+      emoji: w.emoji ? String(w.emoji).trim() : '📖',
+      syllableSplit: w.syllableSplit ? String(w.syllableSplit).trim() : undefined,
+      bron: w.bron === 'aangevuld' ? 'aangevuld' : 'aangeleverd'
+    }));
+  const vragen = (Array.isArray(raw?.questions) ? raw.questions : [])
+    .filter((q: any) => q && String(q.question || '').trim())
+    .map((q: any, i: number) => ({
+      id: `q-${Date.now()}-${i}-${Math.random().toString(36).slice(2, 6)}`,
+      question: String(q.question).trim(),
+      options: (Array.isArray(q.options) ? q.options : []).map((o: any) => String(o).trim()),
+      correctIndex: Number.isInteger(q.correctIndex) ? q.correctIndex : -1,
+      explanation: String(q.explanation || '').trim(),
+      type: q.type === 'vocabulary' ? 'vocabulary' : 'comprehension',
+      bron: q.bron === 'aangevuld' ? 'aangevuld' : 'aangeleverd',
+      zeker: q.zeker === false ? false : true
+    }));
+  return { woorden, vragen };
+}
+
+export const WOORD_SCHEMA = (Type: any) => ({
+  type: Type.OBJECT,
+  properties: {
+    word: { type: Type.STRING },
+    definition: { type: Type.STRING },
+    example: { type: Type.STRING },
+    emoji: { type: Type.STRING },
+    syllableSplit: { type: Type.STRING },
+    bron: { type: Type.STRING }
+  },
+  required: ['word', 'definition']
+});
+
+export const VRAAG_SCHEMA = (Type: any) => ({
+  type: Type.OBJECT,
+  properties: {
+    question: { type: Type.STRING },
+    options: { type: Type.ARRAY, items: { type: Type.STRING } },
+    correctIndex: { type: Type.INTEGER },
+    explanation: { type: Type.STRING },
+    type: { type: Type.STRING },
+    bron: { type: Type.STRING },
+    zeker: { type: Type.BOOLEAN }
+  },
+  required: ['question', 'options', 'correctIndex', 'explanation']
+});

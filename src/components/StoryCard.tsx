@@ -49,6 +49,24 @@ export const StoryCard: React.FC<StoryCardProps> = ({
           </div>
         )}
 
+        {/* Zonder omslagfoto: een neutraal blok, zodat niveau en resultaat toch zichtbaar blijven */}
+        {!story.image && (
+          <div className="w-full h-24 rounded-2xl mb-4 bg-linear-to-br from-amber-100 to-amber-50 relative flex items-center justify-center text-3xl">
+            <span aria-hidden="true">📖</span>
+            <div className="absolute top-3 left-3">
+              <span className={`px-3 py-1 rounded-xl text-xs font-black uppercase tracking-wider ${levelColor.badge} shadow-md font-lexend`}>
+                {story.level}
+              </span>
+            </div>
+            {latestResult && (
+              <div className="absolute top-3 right-3 bg-emerald-500 text-white px-2.5 py-1 rounded-xl text-[11px] font-bold shadow-md flex items-center gap-1">
+                <CheckCircle className="w-3.5 h-3.5" />
+                <span>{latestResult.score}%</span>
+              </div>
+            )}
+          </div>
+        )}
+
         {/* Code & Category */}
         <div className="flex items-center justify-between text-xs text-stone-500 font-medium mb-1.5">
           <span className="font-mono text-amber-800 font-bold bg-amber-50 px-2 py-0.5 rounded-md">
