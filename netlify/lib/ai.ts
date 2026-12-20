@@ -17,8 +17,11 @@ export async function vraagAI(apiKey: string, prompt: string, schema: any, optie
   const start = Date.now();
   let laatsteFout: any = null;
   const MAX = opties.pogingen ?? 4;
+  const uitgeput = new Set<string>(); // modellen waarvan het dagquotum op is (elk model heeft een eigen quotum)
+  let quotaFout: any = null;
   for (let i = 0; i < MAX; i++) {
     const model = MODELLEN[i % MODELLEN.length];
+    if (uitgeput.has(model)) { if (uitgeput.size >= MODELLEN.length) break; continue; }
     // Na een volledige ronde langs alle modellen even wachten (enkel in de achtergrond, waar tijd genoeg is)
     if (i > 0 && i % MODELLEN.length === 0 && MAX > 4) await new Promise(r => setTimeout(r, Math.min(45000, 15000 * (i / MODELLEN.length))));
     const rest = TOTAAL - (Date.now() - start);
@@ -48,10 +51,11 @@ export async function vraagAI(apiKey: string, prompt: string, schema: any, optie
       console.warn(`[AI] ${model} mislukt na ${Date.now() - start} ms:`, e?.status || e?.code || '', String(e?.message || '').slice(0, 300));
       const quota = e?.status === 429 || /RESOURCE_EXHAUSTED|quota/i.test(e?.message || '');
       const volgende = overbelast(e) || teTraag(e) || [400, 404, 500].includes(e?.status) || [400, 404, 500].includes(e?.code);
-      if (quota || !volgende) throw e; // andere fouten: meteen melden
+      if (quota) { uitgeput.add(model); quotaFout = e; if (uitgeput.size >= MODELLEN.length) throw quotaFout; continue; }
+      if (!volgende) throw e; // andere fouten: meteen melden
     }
   }
-  throw laatsteFout || new Error('De AI antwoordde niet.');
+  throw (uitgeput.size >= MODELLEN.length ? quotaFout : null) || laatsteFout || new Error('De AI antwoordde niet.');
 }
 
 const status400Denken = (e: any) => (e?.status === 400 || e?.code === 400) && /thinking/i.test(e?.message || '');
