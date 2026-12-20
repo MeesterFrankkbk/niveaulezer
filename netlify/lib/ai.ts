@@ -2,37 +2,48 @@ import { GoogleGenAI } from '@google/genai';
 
 export const MODEL = 'gemini-3.6-flash';
 
+/** Modellen in volgorde van voorkeur. Bij drukte (503), traagheid of een onbekend model probeert de app het volgende. */
+const MODELLEN = [MODEL, 'gemini-flash-latest', 'gemini-3.7-flash'];
+const TOTAAL_MS = 26000; // Netlify breekt zelf af na 30 seconden
+const PER_POGING_MS = 14000;
+
 export async function vraagAI(apiKey: string, prompt: string, schema: any): Promise<any> {
   const ai = new GoogleGenAI({ apiKey });
-  // Weinig 'nadenken' (sneller) en een eigen tijdslimiet: Netlify breekt zelf af na 30 seconden.
-  const aanvraag = (denken = true) => ai.models.generateContent({
-    model: MODEL,
-    contents: prompt,
-    config: {
-      responseMimeType: 'application/json',
-      responseSchema: schema,
-      ...(denken ? { thinkingConfig: { thinkingLevel: 'LOW' as any } } : {}),
-      httpOptions: { timeout: 22000 }
+  const start = Date.now();
+  let laatsteFout: any = null;
+  for (let i = 0; i < 4; i++) {
+    const model = MODELLEN[i % MODELLEN.length];
+    const rest = TOTAAL_MS - (Date.now() - start);
+    if (rest < 4000) break;
+    const timeout = Math.min(PER_POGING_MS, rest - 500);
+    const poging = (denken: boolean) => ai.models.generateContent({
+      model,
+      contents: prompt,
+      config: {
+        responseMimeType: 'application/json',
+        responseSchema: schema,
+        ...(denken ? { thinkingConfig: { thinkingLevel: 'LOW' as any } } : {}),
+        httpOptions: { timeout }
+      }
+    });
+    try {
+      let response;
+      try { response = await poging(true); }
+      catch (e: any) { if (status400Denken(e)) response = await poging(false); else throw e; }
+      return JSON.parse(response.text || '{}');
+    } catch (e: any) {
+      laatsteFout = e;
+      const quota = e?.status === 429 || /RESOURCE_EXHAUSTED|quota/i.test(e?.message || '');
+      const volgende = overbelast(e) || teTraag(e) || e?.status === 404 || e?.code === 404;
+      if (quota || !volgende) throw e; // andere fouten: meteen melden
     }
-  });
-  let response;
-  try {
-    response = await aanvraag();
-  } catch (e: any) {
-    if (status400Denken(e)) {
-      response = await aanvraag(false); // het model kent de instelling niet: zonder proberen
-    } else if (overbelast(e)) {
-      // Tijdelijke drukte bij Google (503): één keer automatisch opnieuw proberen.
-      await new Promise(r => setTimeout(r, 1500));
-      response = await aanvraag();
-    } else throw e;
   }
-  return JSON.parse(response.text || '{}');
+  throw laatsteFout || new Error('De AI antwoordde niet.');
 }
 
 const status400Denken = (e: any) => (e?.status === 400 || e?.code === 400) && /thinking/i.test(e?.message || '');
 const teTraag = (e: any) => /abort|timeout|timed out|deadline/i.test(`${e?.name || ''} ${e?.message || ''}`);
-const overbelast = (error: any) => error?.status === 503 || error?.code === 503 || /UNAVAILABLE|high demand|overloaded/i.test(error?.message || '');
+const overbelast = (e: any) => e?.status === 503 || e?.code === 503 || /UNAVAILABLE|high demand|overloaded/i.test(e?.message || '');
 
 export function aiFout(error: any, standaard: string): { status: number; melding: string } {
   const quota = error?.status === 429 || /RESOURCE_EXHAUSTED|quota/i.test(error?.message || '');
