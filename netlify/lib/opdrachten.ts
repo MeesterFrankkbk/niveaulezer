@@ -32,6 +32,7 @@ Regels voor de tekst:
 - De tekst moet vlot hardop leesbaar zijn: natuurlijk zinsritme, geen moeilijke eigennamen of vreemde woorden die het technisch lezen storen.
 - Gebruik gevarieerde, hedendaagse voornamen (bijvoorbeeld Amir, Fien, Lena, Noah, Yasmine, Milan, Sara). Geen bestaande personen, merken of echte schoolnamen.
 - Geen geweld, niets angstaanjagends, geen kwetsende stereotypen en geen reclame. Een positieve of vriendelijk spannende toon, bij voorkeur met een klein onverwacht of grappig element.
+- Gebruik geen zeldzame of moeilijke woorden die niet bij het niveau passen. Elk woord dat een kind van dit niveau waarschijnlijk niet kent, moet in de lijst met moeilijke woorden staan.
 - Een duidelijke opbouw: een begin, een gebeurtenis of probleem, en een einde.
 - Alinea's worden gescheiden door een lege regel. Geen opsommingen en geen titel in de tekst zelf.`;
 
@@ -54,6 +55,7 @@ export const aantallenVoor = (level: string) => AANTALLEN[level] || AANTALLEN['M
 
 export const WOORDENREGELS = `Moeilijke woorden:
 - Kies woorden die LETTERLIJK in de tekst staan, precies zoals ze er staan.
+- Kies ze niet naar lengte, maar naar wat een leerling van 8 tot 10 jaar waarschijnlijk niet kent (bijvoorbeeld zeldzame woorden, uitdrukkingen of klanknabootsingen zoals geritsel of pluizig).
 - Geef een kindvriendelijke uitleg van hoogstens 12 woorden, zonder het woord zelf te herhalen.
 - Geef een nieuwe voorbeeldzin (niet uit de tekst), een passende emoji, en de lettergrepen met een middenpunt (bijvoorbeeld won·der·baar·lijk).`;
 
