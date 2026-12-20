@@ -620,7 +620,9 @@ export const TeacherStudio: React.FC<TeacherStudioProps> = ({
 
       if (!response.ok) {
         const errBody = await response.json().catch(() => null);
-        throw new Error(errBody?.error || 'Deze functie heeft een AI-server nodig die hier niet beschikbaar is. Voeg zelf een tekst toe via "Handmatig invoeren".');
+        throw new Error(errBody?.error || (response.status === 502 || response.status === 504 || response.status === 408
+          ? 'De server wachtte te lang op de AI (tijdelijke drukte bij Google, code ' + response.status + '). Wacht een minuut en klik opnieuw.'
+          : 'De server gaf geen bruikbaar antwoord (code ' + response.status + '). Dat gebeurt soms net na een nieuwe upload: wacht een minuut en probeer opnieuw.'));
       }
 
       const data = await response.json();
