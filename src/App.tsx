@@ -9,6 +9,7 @@ import {
 import { DEFAULT_STORIES } from './data/defaultStories';
 import { Navbar } from './components/Navbar';
 import { StoryCard } from './components/StoryCard';
+import { isZichtbaar } from './utils/codes';
 import { ReadingView } from './components/ReadingView';
 import { QuizView } from './components/QuizView';
 import { ReportModal } from './components/ReportModal';
@@ -352,12 +353,14 @@ export default function App() {
   };
 
   // Filtered stories
-  const filteredStories = stories.filter(story => {
+  // Leerlingen (en de leerlingenweergave) zien nooit concepten; die staan enkel in de Studio.
+  const zichtbareStories = stories.filter(isZichtbaar);
+  const filteredStories = zichtbareStories.filter(story => {
     const matchesLevel = selectedLevelFilter === 'ALL' || story.level === selectedLevelFilter;
     const matchesSearch = !searchQuery.trim() || 
       story.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
       story.code.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      story.category.toLowerCase().includes(searchQuery.toLowerCase()) ||
+      (story.category || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
       story.content.toLowerCase().includes(searchQuery.toLowerCase());
     return matchesLevel && matchesSearch;
   });
@@ -387,7 +390,7 @@ export default function App() {
         studentName={studentName}
         studentAvatar={studentProfile.avatar}
         onOpenTeacherStudio={modus === 'leerkracht' ? () => setIsTeacherStudioOpen(true) : undefined}
-        totalStoriesCount={stories.length}
+        totalStoriesCount={zichtbareStories.length}
       />
 
       {isTestomgeving && (
@@ -454,11 +457,11 @@ export default function App() {
                       : 'bg-white text-stone-700 hover:bg-amber-100 border border-stone-200'
                   }`}
                 >
-                  Alle Niveaus ({stories.length})
+                  Alle Niveaus ({zichtbareStories.length})
                 </button>
 
                 {AVI_LEVEL_LIST.map(lvl => {
-                  const count = stories.filter(s => s.level === lvl).length;
+                  const count = zichtbareStories.filter(s => s.level === lvl).length;
                   const isSelected = selectedLevelFilter === lvl;
                   const levelColor = AVI_COLORS[lvl];
 

@@ -10,7 +10,9 @@ export const handler: Handler = async (event) => {
     const toegang = await eisIemand(event);
     if (toegang.fout) return toegang.fout;
 
-    const stories = await echteOpslag('niveaulezer-data').get('stories', { type: 'json' });
+    let stories = await echteOpslag('niveaulezer-data').get('stories', { type: 'json' }) as any[] | null;
+    // Concepten zijn enkel voor beheerders: een leerling krijgt ze nooit te zien (ook niet via het netwerk).
+    if (Array.isArray(stories) && !toegang.lk) stories = stories.filter((s: any) => s?.status !== 'concept');
     let results: any[] | null = null;
     if (toegang.lk) {
       results = await leesAlleResultaten(event);

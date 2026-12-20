@@ -7,6 +7,7 @@ import { AudioRecorder } from './AudioRecorder';
 import { createSpeechController, SpeechVoiceOption } from '../utils/speech';
 import { splitDutchSyllables, stripInlineImages } from '../utils/aviCalculator';
 import { AVI_COLORS } from '../utils/aviCalculator';
+import { eersteLabel } from '../utils/codes';
 import { 
   Clock, 
   BookOpen, 
@@ -309,7 +310,7 @@ export const ReadingView: React.FC<ReadingViewProps> = ({
           <div className="mb-6 pb-6 border-b border-stone-100">
             <div className="flex items-center gap-2 text-xs font-bold text-amber-700 uppercase tracking-wider mb-2 font-lexend">
               <Sparkles className="w-4 h-4 text-amber-500" />
-              <span>{story.code} • {story.category}</span>
+              <span>{[story.code, eersteLabel(story.category)].filter(Boolean).join(' • ')}</span>
             </div>
             <h1 className="text-3xl sm:text-4xl font-black text-stone-900 font-lexend leading-tight tracking-tight">
               {story.title}

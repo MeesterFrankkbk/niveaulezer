@@ -44,6 +44,8 @@ export interface Story {
   sourceUrl?: string;
   createdDate: string;
   themeColor?: string;
+  /** 'concept' = nog niet zichtbaar voor leerlingen. Leeg of 'goedgekeurd' = zichtbaar (alle oude teksten). */
+  status?: 'concept' | 'goedgekeurd';
 }
 
 export interface StudentResult {

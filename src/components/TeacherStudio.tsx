@@ -1,6 +1,7 @@
 import React, { useState, useRef } from 'react';
 import { Story, AviLevel, TeacherSettings, StudentResult, DifficultWord, Question } from '../types';
 import { apiFetch } from '../utils/melk';
+import { bestaandeLabels, maakOpruimVoorstel, normaliseerLabels, pasOpruimingToe, tekstMetCode, volgendeCode, OpruimWijziging } from '../utils/codes';
 import { calculateAviLevel, AVI_COLORS, stripInlineImages } from '../utils/aviCalculator';
 import { 
   Plus, 
@@ -87,7 +88,11 @@ export const TeacherStudio: React.FC<TeacherStudioProps> = ({
   const [editingStory, setEditingStory] = useState<Story | null>(null);
   const [editorTitle, setEditorTitle] = useState('');
   const [editorCode, setEditorCode] = useState('');
-  const [editorCategory, setEditorCategory] = useState('Avontuur');
+  const [editorCategory, setEditorCategory] = useState('');
+  const [editorConcept, setEditorConcept] = useState(false);
+  const [opruimBezig, setOpruimBezig] = useState(false);
+  const [opruimMelding, setOpruimMelding] = useState<string | null>(null);
+  const [opruimVoorstel, setOpruimVoorstel] = useState<{ wijzigingen: OpruimWijziging[]; blijftDubbel: { code: string; titels: string[] }[] } | null>(null);
   const [editorContent, setEditorContent] = useState('');
   const [editorImage, setEditorImage] = useState('');
   const [editorLevel, setEditorLevel] = useState<AviLevel>('M4');
@@ -392,10 +397,11 @@ export const TeacherStudio: React.FC<TeacherStudioProps> = ({
         const parsed = data.data;
         const newStory: Story = {
           id: `story-imported-${Date.now()}`,
-          code: parsed.code || `TK0${Math.floor(Math.random() * 9) + 1}-01`,
+          code: volgendeCode((parsed.level as AviLevel) || 'M4', stories),
           title: parsed.title || detectedTitle || 'Geïmporteerde tekst',
           level: (parsed.level as AviLevel) || 'M4',
-          category: parsed.category || 'Niveaulezen',
+          category: normaliseerLabels(parsed.category || '', bestaandeLabels(stories)),
+          status: 'concept',
           content: parsed.content || importRawText,
           image: parsed.image || 'https://images.unsplash.com/photo-1456513080510-7bf3a84b82f8?w=800&auto=format&fit=crop&q=80',
           readingTimeMinutes: Math.max(1, Math.round((parsed.content?.split(/\s+/).length || 100) / 75)),
@@ -407,7 +413,7 @@ export const TeacherStudio: React.FC<TeacherStudioProps> = ({
         };
 
         onSaveStory(newStory);
-        setImportSuccess(`Tekst "${newStory.title}" (${newStory.level}) succesvol geïmporteerd!`);
+        setImportSuccess(`Tekst "${newStory.title}" (${newStory.level}) geïmporteerd als CONCEPT. Leerlingen zien ze pas na jouw goedkeuring (Handmatig invoeren > vink 'Concept' uit).`);
         setImportRawText('');
         setImportUrl('');
       }
@@ -417,10 +423,11 @@ export const TeacherStudio: React.FC<TeacherStudioProps> = ({
       const metrics = calculateAviLevel(importRawText);
       const fallbackStory: Story = {
         id: `story-imported-${Date.now()}`,
-        code: `TK02-01`,
+        code: volgendeCode(metrics.level, stories),
+        status: 'concept',
         title: importUrl.split('/').pop()?.replace(/-/g, ' ') || 'Nieuwe Leesoefening',
         level: metrics.level,
-        category: 'Geïmporteerd',
+        category: '',
         content: importRawText,
         image: 'https://images.unsplash.com/photo-1512820790803-83ca734da794?w=800&auto=format&fit=crop&q=80',
         readingTimeMinutes: Math.max(1, Math.round(metrics.wordCount / 75)),
@@ -508,10 +515,11 @@ export const TeacherStudio: React.FC<TeacherStudioProps> = ({
         const parsed = data.data;
         const newStory: Story = {
           id: `story-imported-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-          code: parsed.code || `TK0${Math.floor(Math.random() * 9) + 1}-01`,
+          code: '',
+          status: 'concept',
           title: parsed.title || fileName.replace(/\.(htm|html|txt)$/i, ''),
           level: (parsed.level as AviLevel) || 'M4',
-          category: parsed.category || 'Niveaulezen',
+          category: normaliseerLabels(parsed.category || '', bestaandeLabels(stories)),
           content: parsed.content || rawContent,
           image: parsed.image || 'https://images.unsplash.com/photo-1456513080510-7bf3a84b82f8?w=800&auto=format&fit=crop&q=80',
           readingTimeMinutes: Math.max(1, Math.round((parsed.content?.split(/\s+/).length || 100) / 75)),
@@ -529,10 +537,11 @@ export const TeacherStudio: React.FC<TeacherStudioProps> = ({
         const metrics = calculateAviLevel(rawContent);
         const fallbackStory: Story = {
           id: `story-imported-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-          code: `TK02-01`,
+          code: '',
+          status: 'concept',
           title: fileName.replace(/\.(htm|html|txt)$/i, '').replace(/-/g, ' '),
           level: metrics.level,
-          category: 'Geïmporteerd',
+          category: '',
           content: rawContent,
           image: 'https://images.unsplash.com/photo-1512820790803-83ca734da794?w=800&auto=format&fit=crop&q=80',
           readingTimeMinutes: Math.max(1, Math.round(metrics.wordCount / 75)),
@@ -566,11 +575,15 @@ export const TeacherStudio: React.FC<TeacherStudioProps> = ({
 
   const handleSaveAllBulkItems = () => {
     const toSave = bulkItems.filter(i => i.status === 'done' && i.selected && i.story);
+    const gebruikt: string[] = [];
     toSave.forEach(item => {
-      if (item.story) onSaveStory(item.story);
+      if (!item.story) return;
+      const code = volgendeCode(item.story.level, stories, gebruikt);
+      gebruikt.push(code);
+      onSaveStory({ ...item.story, code, status: 'concept' });
     });
     setBulkItems(prev => prev.filter(item => !(item.status === 'done' && item.selected)));
-    setImportSuccess(`${toSave.length} teksten opgeslagen in de bibliotheek!`);
+    setImportSuccess(`${toSave.length} teksten opgeslagen als CONCEPT. Leerlingen zien ze pas na jouw goedkeuring.`);
   };
 
   // Generate Story with AI
@@ -599,10 +612,11 @@ export const TeacherStudio: React.FC<TeacherStudioProps> = ({
         const gen = data.data;
         const newStory: Story = {
           id: `story-ai-${Date.now()}`,
-          code: `TK-AI-${Math.floor(Math.random() * 90) + 10}`,
+          code: volgendeCode(genLevel, stories),
           title: gen.title,
           level: genLevel,
-          category: gen.category || genTheme,
+          category: normaliseerLabels(gen.category || genTheme || '', bestaandeLabels(stories)),
+          status: 'concept',
           content: gen.content,
           image: `https://images.unsplash.com/photo-1516979187457-637abb4f9353?w=800&auto=format&fit=crop&q=80`,
           readingTimeMinutes: Math.max(1, Math.round(gen.content.split(/\s+/).length / 70)),
@@ -629,7 +643,8 @@ export const TeacherStudio: React.FC<TeacherStudioProps> = ({
       setEditingStory(story);
       setEditorTitle(story.title);
       setEditorCode(story.code);
-      setEditorCategory(story.category);
+      setEditorCategory(story.category || '');
+      setEditorConcept(story.status === 'concept');
       setEditorContent(story.content);
       setEditorImage(story.image || '');
       setEditorLevel(story.level);
@@ -638,8 +653,9 @@ export const TeacherStudio: React.FC<TeacherStudioProps> = ({
     } else {
       setEditingStory(null);
       setEditorTitle('');
-      setEditorCode(`TK0${Math.floor(Math.random() * 5) + 1}-01`);
-      setEditorCategory('Avontuur');
+      setEditorCode(''); // leeg = automatisch een unieke code (bv. M4-024) bij het bewaren
+      setEditorCategory('');
+      setEditorConcept(false);
       setEditorContent('');
       setEditorImage('https://images.unsplash.com/photo-1512820790803-83ca734da794?w=800&auto=format&fit=crop&q=80');
       setEditorLevel('M4');
@@ -655,25 +671,43 @@ export const TeacherStudio: React.FC<TeacherStudioProps> = ({
       return;
     }
 
+    // Code: leeg = automatisch een unieke code; een code die al bij een andere tekst hoort wordt geweigerd
+    // (tenzij het de al bestaande code van deze tekst is: oude dubbele codes blokkeren het bewaren niet).
+    let code = editorCode.trim();
+    if (!code) {
+      code = volgendeCode(editorLevel, stories);
+    } else if (code.toUpperCase() !== (editingStory?.code || '').trim().toUpperCase()) {
+      const andere = tekstMetCode(code, stories, editingStory?.id);
+      if (andere) {
+        alert(`De code ${code} hoort al bij "${andere.title}". Kies een andere code, of laat het veld leeg voor een automatische code.`);
+        return;
+      }
+    }
+    const aantalWoorden = stripInlineImages(editorContent).split(/\s+/).filter(Boolean).length;
+
     const storyToSave: Story = {
+      ...(editingStory || {}),
       id: editingStory?.id || `story-${Date.now()}`,
-      code: editorCode.trim() || 'TK01-01',
+      code,
       title: editorTitle.trim(),
       level: editorLevel,
-      category: editorCategory.trim() || 'Algemeen',
+      category: normaliseerLabels(editorCategory, bestaandeLabels(stories)),
       content: editorContent.trim(),
       image: editorImage.trim() || undefined,
-      readingTimeMinutes: Math.max(1, Math.round(stripInlineImages(editorContent).split(/\s+/).filter(Boolean).length / 75)),
-      wordCount: stripInlineImages(editorContent).split(/\s+/).filter(Boolean).length,
+      readingTimeMinutes: Math.max(1, Math.round(aantalWoorden / 75)),
+      wordCount: aantalWoorden,
       difficultWords: editorDiffWords,
       questions: editorQuestions,
+      status: editorConcept ? 'concept' : (editingStory?.status === 'concept' ? 'goedgekeurd' : editingStory?.status),
       createdDate: editingStory?.createdDate || new Date().toISOString().split('T')[0]
     };
+    if (!storyToSave.status) delete storyToSave.status;
 
     onSaveStory(storyToSave);
     // Pas "opgeslagen" zeggen als de server het echt bevestigd heeft.
     const r = onBevestigBewaard ? await onBevestigBewaard() : { ok: true };
-    alert(r.ok ? 'Tekst opgeslagen in de bibliotheek (door de server bevestigd).' : `Let op: de tekst is NIET op de server bewaard.\n\n${r.fout || ''}`);
+    if (r.ok) { setEditingStory(storyToSave); setEditorCode(storyToSave.code); setEditorCategory(storyToSave.category); }
+    alert(r.ok ? (storyToSave.status === 'concept' ? 'Concept opgeslagen (door de server bevestigd). Leerlingen zien deze tekst nog niet.' : 'Tekst opgeslagen in de bibliotheek (door de server bevestigd).') : `Let op: de tekst is NIET op de server bewaard.\n\n${r.fout || ''}`);
   };
 
   const handleAddDifficultWord = () => {
@@ -1343,7 +1377,7 @@ export const TeacherStudio: React.FC<TeacherStudioProps> = ({
                         .sort((a, b) => a.title.localeCompare(b.title))
                         .map(s => (
                           <option key={s.id} value={s.id}>
-                            {s.title} ({s.level}{s.code ? ` · ${s.code}` : ''})
+                            {s.status === 'concept' ? '🟡 CONCEPT · ' : ''}{s.title} ({s.level}{s.code ? ` · ${s.code}` : ''})
                           </option>
                         ))}
                     </select>
@@ -1368,9 +1402,17 @@ export const TeacherStudio: React.FC<TeacherStudioProps> = ({
                       type="text"
                       value={editorCode}
                       onChange={(e) => setEditorCode(e.target.value)}
-                      placeholder="TK02-01"
+                      placeholder={`automatisch, bv. ${volgendeCode(editorLevel, stories)}`}
                       className="w-full p-2.5 bg-stone-50 border border-stone-200 rounded-xl text-sm font-mono"
                     />
+                    {(() => {
+                      const andere = editorCode.trim() && editorCode.trim().toUpperCase() !== (editingStory?.code || '').trim().toUpperCase()
+                        ? tekstMetCode(editorCode, stories, editingStory?.id) : undefined;
+                      if (andere) return <p className="text-[11px] font-bold text-red-600 mt-1">Deze code hoort al bij "{andere.title}". Kies een andere of laat leeg.</p>;
+                      const oudDubbel = editingStory && tekstMetCode(editingStory.code, stories, editingStory.id);
+                      if (oudDubbel) return <p className="text-[11px] font-bold text-amber-700 mt-1">Let op: deze code staat ook bij "{oudDubbel.title}". Zie Instellingen &gt; Codes opruimen.</p>;
+                      return <p className="text-[11px] text-stone-500 mt-1">Leeg laten = automatisch een unieke code.</p>;
+                    })()}
                   </div>
 
                   <div className="sm:col-span-2">
@@ -1431,6 +1473,43 @@ export const TeacherStudio: React.FC<TeacherStudioProps> = ({
                         className="hidden"
                       />
                     </div>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-4">
+                  <div>
+                    <label className="block text-xs font-bold text-stone-700 uppercase tracking-wider mb-1">
+                      Thema-labels (optioneel)
+                    </label>
+                    <input
+                      type="text"
+                      list="thema-labels-lijst"
+                      value={editorCategory}
+                      onChange={(e) => setEditorCategory(e.target.value)}
+                      placeholder="bv. Dieren, Nacht (gescheiden door komma)"
+                      className="w-full p-2.5 bg-stone-50 border border-stone-200 rounded-xl text-sm"
+                    />
+                    <datalist id="thema-labels-lijst">
+                      {bestaandeLabels(stories).map(l => <option key={l} value={l} />)}
+                    </datalist>
+                    <p className="text-[11px] text-stone-500 mt-1">Mag leeg blijven. Leerlingen zien maximaal het eerste label op de kaart.</p>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-stone-700 uppercase tracking-wider mb-1">
+                      Zichtbaarheid
+                    </label>
+                    <label className="flex items-start gap-2 p-2.5 bg-stone-50 border border-stone-200 rounded-xl text-sm cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={editorConcept}
+                        onChange={(e) => setEditorConcept(e.target.checked)}
+                        className="mt-0.5"
+                      />
+                      <span>
+                        <strong>Concept</strong>: nog niet tonen aan leerlingen
+                        <span className="block text-[11px] text-stone-500">Haal het vinkje weg en bewaar om de tekst goed te keuren.</span>
+                      </span>
+                    </label>
                   </div>
                 </div>
 
@@ -2059,6 +2138,65 @@ export const TeacherStudio: React.FC<TeacherStudioProps> = ({
                     Verwijder alle teksten
                   </button>
                 </div>
+              </div>
+
+              {/* Codes en titels opruimen (eerst voorbeeld, dan bevestigen) */}
+              <div className="bg-white p-6 rounded-3xl border border-stone-200 mt-6">
+                <h4 className="text-sm font-bold text-stone-900 font-lexend mb-2 flex items-center gap-1.5">
+                  🧹 Codes opruimen
+                </h4>
+                <p className="text-xs text-stone-600 mb-4">
+                  Zoekt teksten met dezelfde code en titels die op een punt eindigen. Je ziet eerst een voorbeeld; er verandert niets tot je bevestigt. Resultaten en opnames blijven aan hun tekst gekoppeld. Voor het bewaren maakt de server automatisch een back-up van de vorige versie.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => { setOpruimMelding(null); setOpruimVoorstel(maakOpruimVoorstel(stories)); }}
+                  className="px-4 py-2.5 bg-stone-100 hover:bg-stone-200 text-stone-800 text-xs font-bold rounded-xl cursor-pointer"
+                >
+                  Toon voorbeeld
+                </button>
+                {opruimVoorstel && (
+                  <div className="mt-4 text-xs text-stone-700 space-y-3">
+                    {opruimVoorstel.wijzigingen.length === 0 ? (
+                      <p className="font-bold text-emerald-700">Niets te doen: alles is al in orde.</p>
+                    ) : (
+                      <>
+                        <ul className="space-y-1.5">
+                          {opruimVoorstel.wijzigingen.map(w => (
+                            <li key={w.id} className="bg-stone-50 border border-stone-200 rounded-xl px-3 py-2">
+                              <strong>{w.oudeTitel}</strong>
+                              {w.nieuweCode && <span className="block">Code: <code>{w.oudeCode}</code> &rarr; <code className="font-bold">{w.nieuweCode}</code></span>}
+                              {w.nieuweTitel && <span className="block">Titel: "{w.oudeTitel}" &rarr; "{w.nieuweTitel}"</span>}
+                            </li>
+                          ))}
+                        </ul>
+                        <button
+                          type="button"
+                          disabled={opruimBezig}
+                          onClick={async () => {
+                            setOpruimBezig(true);
+                            onImportLibrary(pasOpruimingToe(stories, opruimVoorstel.wijzigingen));
+                            const r = onBevestigBewaard ? await onBevestigBewaard() : { ok: true };
+                            setOpruimBezig(false);
+                            setOpruimMelding(r.ok ? `Klaar: ${opruimVoorstel.wijzigingen.length} teksten aangepast (door de server bevestigd).` : `Let op: de wijziging is NIET op de server bewaard. ${r.fout || ''}`);
+                            if (r.ok) setOpruimVoorstel(null);
+                          }}
+                          className="px-4 py-2.5 bg-amber-500 hover:bg-amber-600 disabled:opacity-60 text-white text-xs font-extrabold rounded-xl cursor-pointer"
+                        >
+                          {opruimBezig ? 'Bezig...' : `Pas deze ${opruimVoorstel.wijzigingen.length} wijzigingen toe`}
+                        </button>
+                      </>
+                    )}
+                    {opruimVoorstel.blijftDubbel.length > 0 && (
+                      <p className="text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">
+                        Nog steeds dubbel (wordt niet aangeraakt): {opruimVoorstel.blijftDubbel.map(d => `${d.code} (${d.titels.join(', ')})`).join('; ')}
+                      </p>
+                    )}
+                  </div>
+                )}
+                {opruimMelding && (
+                  <p className={`mt-3 text-xs font-bold rounded-xl px-3 py-2 ${opruimMelding.startsWith('Klaar') ? 'text-emerald-800 bg-emerald-50 border border-emerald-200' : 'text-red-700 bg-red-50 border border-red-200'}`}>{opruimMelding}</p>
+                )}
               </div>
 
               {/* Stap 0: gegevenscontrole (alleen lezen) en volledige resultaten-back-up */}

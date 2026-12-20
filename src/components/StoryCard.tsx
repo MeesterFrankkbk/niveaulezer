@@ -2,6 +2,7 @@ import React from 'react';
 import { Story, StudentResult } from '../types';
 import { AVI_COLORS } from '../utils/aviCalculator';
 import { Clock, BookOpen, CheckCircle, Sparkles, HelpCircle, ArrowRight } from 'lucide-react';
+import { eersteLabel } from '../utils/codes';
 
 interface StoryCardProps {
   story: Story;
@@ -53,7 +54,7 @@ export const StoryCard: React.FC<StoryCardProps> = ({
           <span className="font-mono text-amber-800 font-bold bg-amber-50 px-2 py-0.5 rounded-md">
             {story.code}
           </span>
-          <span>{story.category}</span>
+          <span>{eersteLabel(story.category)}</span>
         </div>
 
         {/* Title */}
