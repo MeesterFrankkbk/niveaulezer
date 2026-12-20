@@ -44,7 +44,7 @@ export function maakNiveauHulp(tekst: string, gekozen: AviLevel, bib: Bibliothee
   } : undefined;
 
   // Langste zinnen
-  const zinnen = schone.split(/(?<=[.!?])\s+/).map(z => z.trim()).filter(Boolean)
+  const zinnen = schone.split(/(?<=[.!?]['"”’»)]*)\s+/).map(z => z.trim()).filter(Boolean)
     .map(z => ({ tekst: z, woorden: z.split(/\s+/).filter(Boolean).length }))
     .sort((a, b) => b.woorden - a.woorden);
   const grens = Math.max(10, Math.round((typisch?.zinslengte || m.avgSentenceLength) * 1.6));

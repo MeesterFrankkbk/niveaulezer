@@ -676,7 +676,9 @@ export const TeacherStudio: React.FC<TeacherStudioProps> = ({
       });
       if (!response.ok) {
         const errBody = await response.json().catch(() => null);
-        throw new Error(errBody?.error || 'De tekst kon niet verwerkt worden.');
+        throw new Error(errBody?.error || (response.status === 502 || response.status === 504 || response.status === 408
+          ? 'De server wachtte te lang op de AI (tijdelijke drukte bij Google, code ' + response.status + '). Je tekst is niet verloren. Wacht een minuut en klik opnieuw.'
+          : 'De tekst kon niet verwerkt worden (code ' + response.status + '). Probeer het zo meteen opnieuw.'));
       }
       const d = (await response.json()).data;
       if (!d?.content) throw new Error('Geen bruikbare tekst ontvangen.');

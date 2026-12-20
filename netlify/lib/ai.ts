@@ -4,16 +4,30 @@ export const MODEL = 'gemini-3.6-flash';
 
 export async function vraagAI(apiKey: string, prompt: string, schema: any): Promise<any> {
   const ai = new GoogleGenAI({ apiKey });
-  const response = await ai.models.generateContent({
+  const aanvraag = () => ai.models.generateContent({
     model: MODEL,
     contents: prompt,
     config: { responseMimeType: 'application/json', responseSchema: schema }
   });
+  let response;
+  try {
+    response = await aanvraag();
+  } catch (e: any) {
+    // Tijdelijke drukte bij Google (503): één keer automatisch opnieuw proberen.
+    if (!overbelast(e)) throw e;
+    await new Promise(r => setTimeout(r, 1500));
+    response = await aanvraag();
+  }
   return JSON.parse(response.text || '{}');
 }
 
+const overbelast = (error: any) => error?.status === 503 || error?.code === 503 || /UNAVAILABLE|high demand|overloaded/i.test(error?.message || '');
+
 export function aiFout(error: any, standaard: string): { status: number; melding: string } {
   const quota = error?.status === 429 || /RESOURCE_EXHAUSTED|quota/i.test(error?.message || '');
+  if (!quota && overbelast(error)) {
+    return { status: 503, melding: 'De AI-dienst van Google is nu even overbelast (dat gebeurt soms). Er is niets mis met je tekst of met de app. Wacht een minuutje en klik opnieuw.' };
+  }
   return {
     status: quota ? 429 : 500,
     melding: quota
