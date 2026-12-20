@@ -8,7 +8,7 @@ const TOTAAL_MS = 28000; // Netlify breekt zelf af na 30 seconden
 const PER_POGING_MS = 26000; // een verhaal schrijven duurt makkelijk 15-25 s: één poging mag de hele tijd gebruiken
 const MIN_POGING_MS = 10000; // Google weigert een kortere tijdslimiet (fout 400)
 
-export interface AIOpties { totaalMs?: number; perPogingMs?: number }
+export interface AIOpties { totaalMs?: number; perPogingMs?: number; pogingen?: number }
 
 export async function vraagAI(apiKey: string, prompt: string, schema: any, opties: AIOpties = {}): Promise<any> {
   const TOTAAL = opties.totaalMs ?? TOTAAL_MS;
@@ -16,8 +16,11 @@ export async function vraagAI(apiKey: string, prompt: string, schema: any, optie
   const ai = new GoogleGenAI({ apiKey });
   const start = Date.now();
   let laatsteFout: any = null;
-  for (let i = 0; i < 4; i++) {
+  const MAX = opties.pogingen ?? 4;
+  for (let i = 0; i < MAX; i++) {
     const model = MODELLEN[i % MODELLEN.length];
+    // Na een volledige ronde langs alle modellen even wachten (enkel in de achtergrond, waar tijd genoeg is)
+    if (i > 0 && i % MODELLEN.length === 0 && MAX > 4) await new Promise(r => setTimeout(r, Math.min(45000, 15000 * (i / MODELLEN.length))));
     const rest = TOTAAL - (Date.now() - start);
     if (rest < MIN_POGING_MS + 2000) break;
     const timeout = Math.max(MIN_POGING_MS, Math.min(PER_POGING, rest - 2000));

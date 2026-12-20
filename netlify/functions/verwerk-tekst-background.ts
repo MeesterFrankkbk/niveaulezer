@@ -20,7 +20,7 @@ export const handler: Handler = async (event) => {
   if (!apiKey) { await schrijfTaak(id, { status: 'fout', gestart, httpStatus: 400, fout: 'GEMINI_API_KEY is niet ingesteld in de Netlify-omgevingsvariabelen.' }); return { statusCode: 202, body: '' }; }
   await schrijfTaak(id, { status: 'bezig', gestart });
   try {
-    const r = await verwerkAangeleverdeTekst(apiKey, body.rawText, { totaalMs: 270000, perPogingMs: 150000 });
+    const r = await verwerkAangeleverdeTekst(apiKey, body.rawText, { totaalMs: 330000, perPogingMs: 150000, pogingen: 12 });
     if (r.status === 200) await schrijfTaak(id, { status: 'klaar', gestart, klaar: new Date().toISOString(), resultaat: r.body });
     else await schrijfTaak(id, { status: 'fout', gestart, klaar: new Date().toISOString(), httpStatus: r.status, fout: r.body?.error || 'De AI gaf geen bruikbaar antwoord.' });
   } catch (e: any) {
