@@ -1,5 +1,6 @@
 import type { Handler } from '@netlify/functions';
 import { getStore } from '@netlify/blobs';
+import { eisBeheerder, isProductie, json, TESTMELDING } from '../lib/shared';
 
 const MAX_SIZE_BYTES = 5 * 1024 * 1024; // 5MB per afbeelding
 
@@ -7,6 +8,10 @@ export const handler: Handler = async (event) => {
   if (event.httpMethod !== 'POST') {
     return { statusCode: 405, body: JSON.stringify({ error: 'Method not allowed' }) };
   }
+
+  if (!isProductie(event)) return json(403, { error: TESTMELDING, testomgeving: true });
+  const toegang = await eisBeheerder(event);
+  if (toegang.fout) return toegang.fout;
 
   try {
     const { imageBase64, filename, contentType } = JSON.parse(event.body || '{}');

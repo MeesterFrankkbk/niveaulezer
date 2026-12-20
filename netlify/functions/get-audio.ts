@@ -14,7 +14,12 @@ export const handler: Handler = async (event) => {
       token: process.env.NETLIFY_BLOBS_TOKEN
     });
 
-    const result = await store.getWithMetadata(id, { type: 'arrayBuffer' });
+    let result = await store.getWithMetadata(id, { type: 'arrayBuffer' });
+    if (!result || !result.data) {
+      // opnames uit de testomgeving staan in aparte test-opslag
+      const test = getStore({ name: 'student-recordings-test', siteID: process.env.SITE_ID, token: process.env.NETLIFY_BLOBS_TOKEN });
+      result = await test.getWithMetadata(id, { type: 'arrayBuffer' });
+    }
 
     if (!result || !result.data) {
       return { statusCode: 404, body: 'Opname niet gevonden.' };

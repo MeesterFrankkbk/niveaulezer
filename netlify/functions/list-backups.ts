@@ -1,31 +1,22 @@
 import type { Handler } from '@netlify/functions';
-import { getStore } from '@netlify/blobs';
+import { echteOpslag, eisBeheerder, json } from '../lib/shared';
 
-export const handler: Handler = async () => {
+export const handler: Handler = async (event) => {
+  const toegang = await eisBeheerder(event);
+  if (toegang.fout) return toegang.fout;
   try {
-    const store = getStore({
-      name: 'niveaulezer-data',
-      siteID: process.env.SITE_ID,
-      token: process.env.NETLIFY_BLOBS_TOKEN
-    });
-
-    const backups = (await store.get('backups', { type: 'json' })) as
-      { timestamp: string; count: number; stories: any[] }[] | null;
-
-    // Only send timestamp + count for the list view - not the full content,
-    // to keep this fast. The full snapshot is fetched only when restoring.
-    const summary = (backups || []).map((b, index) => ({
-      index,
-      timestamp: b.timestamp,
-      count: b.count
+    const store = echteOpslag('niveaulezer-data');
+    const backups = ((await store.get('backups', { type: 'json' })) as any[] | null) || [];
+    // Enkel tijdstip + aantal in de lijst; de volledige momentopname wordt pas bij het herstellen opgehaald.
+    const summary = backups.map((b, index) => ({ index, timestamp: b.timestamp, count: b.count }));
+    const dagKeys = (await store.list({ prefix: 'dag-' })).blobs.map(b => b.key).sort().reverse();
+    const dagen = await Promise.all(dagKeys.map(async k => {
+      const d = (await store.get(k, { type: 'json' })) as any;
+      return { sleutel: k, dag: d?.dag, timestamp: d?.timestamp, count: d?.count };
     }));
-
-    return { statusCode: 200, body: JSON.stringify({ backups: summary }) };
+    return json(200, { backups: summary, dagen });
   } catch (error: any) {
     console.error('Error listing backups:', error);
-    return {
-      statusCode: 500,
-      body: JSON.stringify({ error: error.message || 'Fout bij het ophalen van de back-ups.' })
-    };
+    return json(500, { error: error.message || 'Fout bij het ophalen van de back-ups.' });
   }
 };

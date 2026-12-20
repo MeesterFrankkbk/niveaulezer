@@ -4,8 +4,8 @@ import { BookOpen, Sparkles, User, Settings, ShieldCheck, Heart } from 'lucide-r
 interface NavbarProps {
   studentName: string;
   studentAvatar?: string;
-  onUpdateStudentName: (name: string) => void;
-  onOpenTeacherStudio: () => void;
+  onUpdateStudentName?: (name: string) => void;
+  onOpenTeacherStudio?: () => void;
   onSwitchStudent?: () => void;
   totalStoriesCount: number;
 }
@@ -23,7 +23,7 @@ export const Navbar: React.FC<NavbarProps> = ({
 
   const handleSaveName = (e: React.FormEvent) => {
     e.preventDefault();
-    if (tempName.trim()) {
+    if (tempName.trim() && onUpdateStudentName) {
       onUpdateStudentName(tempName.trim());
       setIsEditingName(false);
     }
@@ -57,11 +57,12 @@ export const Navbar: React.FC<NavbarProps> = ({
           {!isEditingName ? (
             <button
               onClick={() => {
+                if (!onUpdateStudentName) return;   // via MELK komt de naam uit het MELK-hart en wordt niet aangepast
                 setTempName(studentName);
                 setIsEditingName(true);
               }}
               className="flex items-center gap-2 px-3.5 py-1.5 bg-amber-50 hover:bg-amber-100 border border-amber-200 rounded-2xl text-xs font-bold text-amber-950 transition-colors cursor-pointer"
-              title="Klik om je naam aan te passen"
+              title={onUpdateStudentName ? 'Klik om je naam aan te passen' : undefined}
             >
               <span className="text-base">
                 {studentAvatar ? studentAvatar : (studentName[0] || '👦').toUpperCase()}
@@ -97,14 +98,14 @@ export const Navbar: React.FC<NavbarProps> = ({
             </button>
           )}
 
-          {/* Teacher Studio Button */}
-          <button
+          {/* Teacher Studio Button (enkel in de leerkrachtenzone) */}
+          {onOpenTeacherStudio && <button
             onClick={onOpenTeacherStudio}
             className="flex items-center gap-1.5 px-3.5 py-2 bg-stone-900 hover:bg-stone-800 text-white text-xs font-bold rounded-2xl shadow-xs transition-all active:scale-95 cursor-pointer font-lexend"
           >
             <span>👨‍🏫</span>
             <span className="hidden sm:inline">Meester Frank</span>
-          </button>
+          </button>}
 
         </div>
 

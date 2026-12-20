@@ -1,10 +1,15 @@
 import type { Handler } from '@netlify/functions';
+import { eisBeheerder } from '../lib/shared';
 import { GoogleGenAI, Type } from '@google/genai';
 
 export const handler: Handler = async (event) => {
   if (event.httpMethod !== 'POST') {
     return { statusCode: 405, body: JSON.stringify({ error: 'Method not allowed' }) };
   }
+
+  // Enkel een beheerder van MELK mag de AI gebruiken (beschermt ook je gratis dagquotum).
+  const toegang = await eisBeheerder(event);
+  if (toegang.fout) return toegang.fout;
 
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) {

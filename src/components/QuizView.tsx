@@ -20,13 +20,15 @@ interface QuizViewProps {
   recordedAudioUrl?: string;
   onCompleteQuiz: (score: number, correctCount: number, answers: Record<string, number>) => void;
   onReturnToReading?: () => void;
+  onViewText?: () => void;
 }
 
 export const QuizView: React.FC<QuizViewProps> = ({
   story,
   readingTimeSeconds,
   recordedAudioUrl,
-  onCompleteQuiz
+  onCompleteQuiz,
+  onViewText
 }) => {
   const [showText, setShowText] = useState(false);
   const [textSize, setTextSize] = useState(20);
@@ -112,7 +114,7 @@ export const QuizView: React.FC<QuizViewProps> = ({
         {/* Progress Bar & Header */}
         <div className="flex items-center justify-between gap-4 mb-6">
           <button
-            onClick={() => setShowText(true)}
+            onClick={() => { setShowText(true); onViewText?.(); }}
             className="text-xs sm:text-sm font-bold text-amber-900 bg-amber-100 hover:bg-amber-200 border border-amber-300 px-3 py-2 rounded-xl flex items-center gap-1.5 cursor-pointer font-lexend"
           >
             <BookOpen className="w-4 h-4" />
