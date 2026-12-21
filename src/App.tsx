@@ -43,6 +43,7 @@ const AVI_LEVEL_LIST: AviLevel[] = [
   'E5',
   'M6',
   'E6',
+  'M7',
   'E7',
   'Plus'
 ];

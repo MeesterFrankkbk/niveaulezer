@@ -1,7 +1,25 @@
 import { AviLevel } from '../types';
 
+export const AVI_VOLGORDE: AviLevel[] = ['AVI Start', 'M3', 'E3', 'M4', 'E4', 'M5', 'E5', 'M6', 'E6', 'M7', 'E7', 'Plus'];
+/** De kalibratie is gemaakt op de 11 niveaus zonder M7 (er waren nog geen M7-teksten). M7 wordt nooit automatisch geschat; de leerkracht kiest het zelf. */
+const KAL_VOLGORDE: AviLevel[] = ['AVI Start', 'M3', 'E3', 'M4', 'E4', 'M5', 'E5', 'M6', 'E6', 'E7', 'Plus'];
+export const kalGetal = (l: AviLevel): number => (l === 'M7' ? 8.5 : KAL_VOLGORDE.indexOf(l));
+
+/**
+ * KALIBRATIE (20/12/2026). De leesindex van Brouwer hangt sterk samen met de niveaus in de bibliotheek
+ * (correlatie -0,81 over 61 teksten), maar de vroegere drempels zaten gemiddeld ongeveer 3 stappen te hoog
+ * (een M4-tekst kwam als M6 uit). Daarom: niveaugetal = a + b x leesindex, vastgelegd op de 61 teksten.
+ * Gecontroleerd met leave-one-out: gemiddelde afwijking 1,0 stap, 82% binnen 1 stap, 90% binnen 2 stappen.
+ * Een exact niveau bepalen kan geen formule: daarom geven we ook een bereik.
+ */
+export const KALIBRATIE = { a: 13.64, b: -0.109, aantalTeksten: 61, binnenEenStap: 82 };
+
 export interface ReadabilityMetrics {
   level: AviLevel;
+  /** Waarschijnlijk bereik (één stap lager tot één stap hoger): 82% van de teksten lag hierbinnen. */
+  bereik: [AviLevel, AviLevel];
+  niveauGetal: number;
+  gemLettergrepen: number;
   confidence: number;
   wordCount: number;
   sentenceCount: number;
@@ -67,6 +85,9 @@ export function calculateAviLevel(text: string): ReadabilityMetrics {
   if (!cleanText) {
     return {
       level: 'AVI Start',
+      bereik: ['AVI Start', 'M3'],
+      niveauGetal: 0,
+      gemLettergrepen: 0,
       confidence: 100,
       wordCount: 0,
       sentenceCount: 0,
@@ -104,50 +125,18 @@ export function calculateAviLevel(text: string): ReadabilityMetrics {
   // Leesindex A (formule van Brouwer) - identiek aan de AVI-analysetool
   const leesindexA = 195 - 2 * avgSentenceLength - 66 * avgSyllablesPerWord;
 
-  let level: AviLevel;
-  let explanation: string;
-
-  if (leesindexA < 76) {
-    level = 'Plus';
-    explanation = 'Hoog niveau met veeleisende woordenschat en complexe tekstopbouw (Leesindex A < 76).';
-  } else if (leesindexA < 84) {
-    level = 'E7';
-    explanation = 'Complexe teksten voor vlotte lezers met vaktaal en gelaagde thema\'s (komt overeen met oud AVI niveau 8-9).';
-  } else if (leesindexA < 87) {
-    level = 'E7';
-    explanation = 'Gevorderde tekst, vergelijkbaar met het oude AVI niveau 7 (bovenkant).';
-  } else if (leesindexA < 89) {
-    level = 'E6';
-    explanation = 'Gevorderde teksten met moeilijke termen en uitdagende grammaticale structuren (oud AVI niveau 7).';
-  } else if (leesindexA < 94) {
-    level = 'M6';
-    explanation = 'Rijke woordenschat met langere zinnen en abstracte begrippen (oud AVI niveau 6).';
-  } else if (leesindexA < 97) {
-    level = 'E5';
-    explanation = 'Gevarieerde zinsbouw met leenwoorden, figuurlijk taalgebruik en samengestelde zinnen (oud AVI niveau 5, onderkant).';
-  } else if (leesindexA < 100) {
-    level = 'M5';
-    explanation = 'Complexere zinsbouw met bijzinnen en rijkere woordenschat (oud AVI niveau 5, bovenkant).';
-  } else if (leesindexA < 103) {
-    level = 'E4';
-    explanation = 'Vlot leestempo met meerlettergrepige woorden en lichte leestekens. Buiten het gevalideerde bereik van de Leesindex A - richtinggevende schatting.';
-  } else if (leesindexA < 106) {
-    level = 'M4';
-    explanation = 'Zinnen van gemiddeld 7-9 woorden, woorden met samengestelde klanken. Buiten het gevalideerde bereik van de Leesindex A - richtinggevende schatting.';
-  } else if (leesindexA < 109) {
-    level = 'E3';
-    explanation = 'Korte zinnen met tweelettergrepige woorden. Buiten het gevalideerde bereik van de Leesindex A - richtinggevende schatting.';
-  } else if (leesindexA < 112) {
-    level = 'M3';
-    explanation = 'Eenvoudige klankzuivere woorden en korte zinnen. Buiten het gevalideerde bereik van de Leesindex A - richtinggevende schatting.';
-  } else {
-    level = 'AVI Start';
-    explanation = 'Korte eenlettergrepige woorden en zeer eenvoudige zinnen. Buiten het gevalideerde bereik van de Leesindex A - richtinggevende schatting.';
-  }
+  const niveauGetal = Math.min(10, Math.max(0, KALIBRATIE.a + KALIBRATIE.b * leesindexA));
+  const idx = Math.round(niveauGetal);
+  const level: AviLevel = KAL_VOLGORDE[idx];
+  const bereik: [AviLevel, AviLevel] = [KAL_VOLGORDE[Math.max(0, idx - 1)], KAL_VOLGORDE[Math.min(10, idx + 1)]];
+  const explanation = `Schatting ${level}, waarschijnlijk tussen ${bereik[0]} en ${bereik[1]}. Gekalibreerd op ${KALIBRATIE.aantalTeksten} teksten uit je bibliotheek; een formule kan het exacte niveau niet bepalen.`;
 
   return {
     level,
-    confidence: leesindexA >= 74 && leesindexA <= 99 ? 90 : 60,
+    bereik,
+    niveauGetal: +niveauGetal.toFixed(2),
+    gemLettergrepen: +avgSyllablesPerWord.toFixed(2),
+    confidence: KALIBRATIE.binnenEenStap,
     wordCount,
     sentenceCount,
     characterCount,
@@ -169,6 +158,7 @@ export const AVI_COLORS: Record<AviLevel, { bg: string; text: string; border: st
   'E5': { bg: 'bg-fuchsia-50 text-fuchsia-800', text: 'text-fuchsia-700', border: 'border-fuchsia-200', badge: 'bg-fuchsia-500 text-white', ring: 'ring-fuchsia-400' },
   'M6': { bg: 'bg-amber-50 text-amber-800', text: 'text-amber-700', border: 'border-amber-200', badge: 'bg-amber-500 text-white', ring: 'ring-amber-400' },
   'E6': { bg: 'bg-orange-50 text-orange-800', text: 'text-orange-700', border: 'border-orange-200', badge: 'bg-orange-500 text-white', ring: 'ring-orange-400' },
+  'M7': { bg: 'bg-pink-50 text-pink-800', text: 'text-pink-700', border: 'border-pink-200', badge: 'bg-pink-500 text-white', ring: 'ring-pink-400' },
   'E7': { bg: 'bg-rose-50 text-rose-800', text: 'text-rose-700', border: 'border-rose-200', badge: 'bg-rose-500 text-white', ring: 'ring-rose-400' },
   'Plus': { bg: 'bg-red-50 text-red-800', text: 'text-red-700', border: 'border-red-200', badge: 'bg-red-600 text-white', ring: 'ring-red-400' },
 };
