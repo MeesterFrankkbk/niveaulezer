@@ -1,5 +1,5 @@
 import type { AviLevel, Story } from '../types';
-import { kalGetal, calculateAviLevel, countDutchSyllables, ReadabilityMetrics, stripInlineImages } from './aviCalculator';
+import { kalGetal, calculateAviLevel, countDutchSyllables, ReadabilityMetrics, stripInlineImages, zonderWoordenblok } from './aviCalculator';
 
 export interface BibliotheekMeting { story: Story; m: ReadabilityMetrics; langeWoorden: number }
 
@@ -7,7 +7,7 @@ const mediaan = (a: number[]) => { if (!a.length) return 0; const s = [...a].sor
 const r1 = (n: number) => Math.round(n * 10) / 10;
 
 export const langeWoordenPct = (tekst: string): number => {
-  const w = stripInlineImages(tekst).split(/\s+/).map(x => x.replace(/[^\wà-ÿ'-]/gi, '')).filter(Boolean);
+  const w = zonderWoordenblok(stripInlineImages(tekst).trim()).split(/\s+/).map(x => x.replace(/[^\wà-ÿ'-]/gi, '')).filter(Boolean);
   if (!w.length) return 0;
   return (w.filter(x => countDutchSyllables(x) >= 3).length / w.length) * 100;
 };
@@ -30,7 +30,7 @@ export interface NiveauHulp {
 }
 
 export function maakNiveauHulp(tekst: string, gekozen: AviLevel, bib: BibliotheekMeting[], eigenId?: string): NiveauHulp {
-  const schone = stripInlineImages(tekst);
+  const schone = zonderWoordenblok(stripInlineImages(tekst).trim());
   const m = calculateAviLevel(tekst);
   const lange = langeWoordenPct(tekst);
   const anderen = bib.filter(b => b.story.id !== eigenId);

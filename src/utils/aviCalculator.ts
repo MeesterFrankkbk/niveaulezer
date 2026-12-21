@@ -80,8 +80,22 @@ export function splitDutchSyllables(word: string): string {
  * values either - those bands here are a reasonable extrapolation of the same
  * ~5-punten-per-niveau pattern, not an independently validated scale.
  */
+/**
+ * Veel teksten beginnen met een blok "Enkele moeilijke woorden:" (de woorden die leerlingen eerst apart oefenen).
+ * Dat blok blijft in de tekst staan, maar mag niet meetellen voor het niveau: een rij woorden zonder leestekens
+ * zou anders als één heel lange zin tellen. Alleen de meting slaat het over; de tekst zelf verandert niet.
+ */
+export function zonderWoordenblok(text: string): string {
+  const m = text.match(/^\s*Enkele moeilijke woorden\s*:[\s\S]*?\n[ \t]*\n[ \t]*\n/i);
+  if (!m || m[0].length > 800) return text;
+  const rest = text.slice(m[0].length).trim();
+  return rest.split(/\s+/).filter(Boolean).length >= 30 ? rest : text;
+}
+
 export function calculateAviLevel(text: string): ReadabilityMetrics {
-  const cleanText = stripInlineImages(text).trim();
+  const volledigeTekst = stripInlineImages(text).trim();
+  const volledigAantalWoorden = Math.max(1, volledigeTekst.split(/\s+/).filter(Boolean).length);
+  const cleanText = zonderWoordenblok(volledigeTekst);
   if (!cleanText) {
     return {
       level: 'AVI Start',
@@ -137,7 +151,7 @@ export function calculateAviLevel(text: string): ReadabilityMetrics {
     niveauGetal: +niveauGetal.toFixed(2),
     gemLettergrepen: +avgSyllablesPerWord.toFixed(2),
     confidence: KALIBRATIE.binnenEenStap,
-    wordCount,
+    wordCount: volledigAantalWoorden,
     sentenceCount,
     characterCount,
     avgWordLength,

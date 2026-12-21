@@ -4,6 +4,7 @@ import { apiFetch } from '../utils/melk';
 import { voerAITaakUit } from '../utils/aitaak';
 import { controleerTekst } from '../utils/controle';
 import { maakNiveauHulp, meetBibliotheek } from '../utils/niveauhulp';
+import { citoVergelijking } from '../utils/cito';
 import { bestaandeLabels, maakOpruimVoorstel, normaliseerLabels, pasOpruimingToe, tekstMetCode, volgendeCode, OpruimWijziging } from '../utils/codes';
 import { calculateAviLevel, AVI_COLORS, stripInlineImages } from '../utils/aviCalculator';
 import { 
@@ -1751,6 +1752,28 @@ export const TeacherStudio: React.FC<TeacherStudioProps> = ({
                         {h.lastigeWoorden.length > 0 && (
                           <p><span className="font-bold">Woorden met 4 of meer lettergrepen:</span> {h.lastigeWoorden.join(', ')}</p>
                         )}
+                        {(() => {
+                          const c = citoVergelijking(h.schatting.readabilityScore, editorLevel);
+                          return (
+                            <div className="rounded-xl border border-sky-200 bg-sky-50/60 px-3 py-2">
+                              <p>
+                                <span className="font-bold">Vergelijking met de officiële Cito AVI-teksten:</span> deze tekst lijkt qua zinslengte en woordlengte op <strong>{c.niveau}</strong> (waarschijnlijk {c.bereik[0]} tot {c.bereik[1]}).
+                                {c.verschil >= 1 && <> Dat is {c.verschil} {c.verschil === 1 ? 'stap' : 'stappen'} hoger dan je gekozen niveau ({editorLevel}).</>}
+                                {c.verschil <= -1 && <> Dat is {-c.verschil} {c.verschil === -1 ? 'stap' : 'stappen'} lager dan je gekozen niveau ({editorLevel}).</>}
+                                {c.verschil === 0 && <> Dat komt overeen met je gekozen niveau.</>}
+                              </p>
+                              {c.referentie && (
+                                <p className="text-stone-600 mt-1">
+                                  Cito-teksten van {c.niveau}: gemiddeld {c.referentie.zinslengte} woorden per zin, {c.referentie.lettergrepen} lettergrepen per woord, ongeveer {c.referentie.woorden} woorden lang. Beheersing: minstens {c.referentie.wpm} woorden per minuut.
+                                </p>
+                              )}
+                              {Math.abs(c.verschil) >= 3 && (
+                                <p className="text-amber-800 mt-1">⚠️ Zo'n groot verschil is meestal niet te geloven. Een opsomming of lijst zonder leestekens telt als één lange zin, en lange maar gemakkelijke woorden (bijvoorbeeld samenstellingen) tellen mee als moeilijk. Kijk zelf naar de lange zinnen en de woorden hierboven.</p>
+                              )}
+                              <p className="text-[11px] text-stone-500 mt-1">Enkel ter info: het verandert je niveau niet. Zinslengte en woordlengte zeggen niet alles (ook het soort woorden telt), zeker bij de lage niveaus.</p>
+                            </div>
+                          );
+                        })()}
                         {h.lijktOp.length > 0 && (
                           <p><span className="font-bold">Lijkt het meest op:</span> {h.lijktOp.map(l => `${l.title} (${l.level})`).join(' · ')}</p>
                         )}
