@@ -1767,6 +1767,9 @@ export const TeacherStudio: React.FC<TeacherStudioProps> = ({
                                   Cito-teksten van {c.niveau}: gemiddeld {c.referentie.zinslengte} woorden per zin, {c.referentie.lettergrepen} lettergrepen per woord, ongeveer {c.referentie.woorden} woorden lang. Beheersing: minstens {c.referentie.wpm} woorden per minuut.
                                 </p>
                               )}
+                              {Math.abs(c.verschil) >= 3 && (
+                                <p className="text-amber-800 mt-1">⚠️ Zo'n groot verschil is meestal niet te geloven. Een opsomming of lijst zonder leestekens telt als één lange zin, en lange maar gemakkelijke woorden (bijvoorbeeld samenstellingen) tellen mee als moeilijk. Kijk zelf naar de lange zinnen en de woorden hierboven.</p>
+                              )}
                               <p className="text-[11px] text-stone-500 mt-1">Enkel ter info: het verandert je niveau niet. Zinslengte en woordlengte zeggen niet alles (ook het soort woorden telt), zeker bij de lage niveaus.</p>
                             </div>
                           );
