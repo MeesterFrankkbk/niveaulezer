@@ -829,6 +829,67 @@ export const TeacherStudio: React.FC<TeacherStudioProps> = ({
     setEditorDiffWords(prev => prev.filter((_, i) => i !== index));
   };
 
+  // Rechtstreeks aanpassen van een bestaand moeilijk woord (spelling, uitleg, emoji, voorbeeldzin).
+  const handleUpdateDifficultWord = (index: number, patch: Partial<DifficultWord>) => {
+    setEditorDiffWords(prev => prev.map((w, i) => {
+      if (i !== index) return w;
+      const nieuw = { ...w, ...patch };
+      // Lettergreepverdeling alleen houden als ze nog bij het woord past (anders berekent de app ze zelf).
+      if (patch.word !== undefined && nieuw.syllableSplit) {
+        const letters = (t: string) => t.toLowerCase().replace(/[^a-zà-ÿ]/gi, '');
+        if (letters(nieuw.syllableSplit) !== letters(nieuw.word)) nieuw.syllableSplit = undefined;
+      }
+      return nieuw;
+    }));
+  };
+
+  // Rechtstreeks aanpassen van bestaande vragen (tekst, antwoorden, juist antwoord, uitleg, volgorde).
+  const handleUpdateQuestion = (id: string, patch: Partial<Question>) => {
+    setEditorQuestions(prev => prev.map(q => q.id === id ? { ...q, ...patch } : q));
+  };
+  const handleUpdateOption = (id: string, oIdx: number, waarde: string) => {
+    setEditorQuestions(prev => prev.map(q => q.id === id ? { ...q, options: q.options.map((o, i) => i === oIdx ? waarde : o) } : q));
+  };
+  const handleMoveQuestion = (id: string, richting: -1 | 1) => {
+    setEditorQuestions(prev => {
+      const i = prev.findIndex(q => q.id === id);
+      const j = i + richting;
+      if (i < 0 || j < 0 || j >= prev.length) return prev;
+      const kopie = [...prev];
+      [kopie[i], kopie[j]] = [kopie[j], kopie[i]];
+      return kopie;
+    });
+  };
+  // Zet het juiste antwoord op een gekozen plaats en schud de overige antwoorden.
+  const mengAntwoorden = (q: Question, doelPlaats?: number): Question => {
+    const n = q.options.length;
+    if (n < 2) return q;
+    const juist = q.options[q.correctIndex];
+    const anderen = q.options.filter((_, i) => i !== q.correctIndex);
+    for (let i = anderen.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [anderen[i], anderen[j]] = [anderen[j], anderen[i]];
+    }
+    const plaats = doelPlaats ?? Math.floor(Math.random() * n);
+    const opties = [...anderen];
+    opties.splice(plaats, 0, juist);
+    return { ...q, options: opties, correctIndex: plaats };
+  };
+  const handleMixQuestion = (id: string) => {
+    setEditorQuestions(prev => prev.map(q => q.id === id ? mengAntwoorden(q) : q));
+  };
+  // Alle vragen: het juiste antwoord evenwichtig over de plaatsen verdelen, in willekeurige volgorde.
+  const handleMixAllQuestions = () => {
+    setEditorQuestions(prev => {
+      const plaatsen = prev.map((q, i) => i % Math.max(2, q.options.length));
+      for (let i = plaatsen.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [plaatsen[i], plaatsen[j]] = [plaatsen[j], plaatsen[i]];
+      }
+      return prev.map((q, i) => mengAntwoorden(q, Math.min(plaatsen[i], q.options.length - 1)));
+    });
+  };
+
   // Manual question form + handlers
   const [newQuestion, setNewQuestion] = useState({
     question: '',
@@ -1789,18 +1850,50 @@ export const TeacherStudio: React.FC<TeacherStudioProps> = ({
                     <span>Moeilijke Woorden & Popups ({editorDiffWords.length})</span>
                   </h4>
 
-                  <div className="flex flex-wrap gap-2 mb-4">
+                  <p className="text-[11px] text-stone-500 mb-2">Klik in een woord of uitleg om het rechtstreeks aan te passen. Vergeet daarna niet te bewaren.</p>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-2 mb-4">
                     {editorDiffWords.map((dw, idx) => (
-                      <div key={idx} className="flex items-center gap-2 bg-white px-3 py-1.5 rounded-xl border border-amber-300 text-xs shadow-2xs">
-                        <span className="text-sm">{dw.emoji || '📖'}</span>
-                        <span className="font-bold text-amber-950">{dw.word}</span>
-                        <span className="text-stone-500 truncate max-w-[120px]">({dw.definition})</span>
-                        <button
-                          onClick={() => handleRemoveDifficultWord(idx)}
-                          className="text-stone-400 hover:text-red-600 ml-1 cursor-pointer"
-                        >
-                          <X className="w-3.5 h-3.5" />
-                        </button>
+                      <div key={idx} className="bg-white p-2 rounded-xl border border-amber-300 text-xs shadow-2xs space-y-1">
+                        <div className="flex items-center gap-1.5">
+                          <input
+                            type="text"
+                            value={dw.emoji || ''}
+                            onChange={(e) => handleUpdateDifficultWord(idx, { emoji: e.target.value })}
+                            placeholder="📖"
+                            title="Emoji"
+                            className="w-10 p-1 text-center bg-stone-50 border border-stone-200 rounded-lg"
+                          />
+                          <input
+                            type="text"
+                            value={dw.word}
+                            onChange={(e) => handleUpdateDifficultWord(idx, { word: e.target.value })}
+                            title="Woord"
+                            className="flex-1 min-w-0 p-1.5 font-bold text-amber-950 bg-stone-50 border border-stone-200 rounded-lg"
+                          />
+                          <button
+                            onClick={() => handleRemoveDifficultWord(idx)}
+                            title="Woord verwijderen"
+                            className="text-stone-400 hover:text-red-600 cursor-pointer"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                        <input
+                          type="text"
+                          value={dw.definition}
+                          onChange={(e) => handleUpdateDifficultWord(idx, { definition: e.target.value })}
+                          title="Uitleg"
+                          placeholder="Kindvriendelijke uitleg..."
+                          className="w-full p-1.5 text-stone-700 bg-stone-50 border border-stone-200 rounded-lg"
+                        />
+                        <input
+                          type="text"
+                          value={dw.example || ''}
+                          onChange={(e) => handleUpdateDifficultWord(idx, { example: e.target.value || undefined })}
+                          title="Voorbeeldzin (optioneel)"
+                          placeholder="Voorbeeldzin (optioneel)"
+                          className="w-full p-1.5 text-stone-500 bg-stone-50 border border-stone-200 rounded-lg"
+                        />
                       </div>
                     ))}
                   </div>
@@ -1909,14 +2002,38 @@ export const TeacherStudio: React.FC<TeacherStudioProps> = ({
                     De AI stelt vragen en antwoorden voor op basis van de leestekst hierboven - controleer en pas ze gerust aan voor je opslaat.
                   </p>
 
+                  {editorQuestions.length > 1 && (
+                    <div className="flex flex-wrap items-center gap-2 mb-3">
+                      <button
+                        onClick={handleMixAllQuestions}
+                        className="px-3 py-1.5 bg-white border border-stone-300 rounded-xl text-xs font-bold text-stone-800 hover:bg-stone-100 cursor-pointer"
+                        title="Zet het juiste antwoord bij elke vraag op een andere plaats (de antwoorden zelf blijven dezelfde)"
+                      >
+                        🔀 Juiste antwoorden verspreiden
+                      </button>
+                      <span className="text-[11px] text-stone-500">Alleen de volgorde van de antwoorden verandert, niet de inhoud. Bewaar daarna.</span>
+                    </div>
+                  )}
+                  <p className="text-[11px] text-stone-500 mb-2">Klik in een vraag, antwoord of uitleg om het rechtstreeks aan te passen. Het bolletje links van een antwoord markeert het juiste antwoord.</p>
                   <div className="space-y-3 mb-4">
                     {editorQuestions.map((q, qIdx) => (
                       <div key={q.id} className="bg-white p-3 rounded-xl border border-stone-200">
-                        <div className="flex items-start justify-between gap-2">
-                          <p className="text-sm font-bold text-stone-900">{qIdx + 1}. {q.question}</p>
+                        <div className="flex items-start gap-2">
+                          <span className="text-sm font-bold text-stone-900 pt-1.5">{qIdx + 1}.</span>
+                          <textarea
+                            value={q.question}
+                            onChange={(e) => handleUpdateQuestion(q.id, { question: e.target.value })}
+                            rows={2}
+                            className="flex-1 p-1.5 text-sm font-bold text-stone-900 bg-stone-50 border border-stone-200 rounded-lg"
+                          />
+                          <div className="flex flex-col shrink-0">
+                            <button onClick={() => handleMoveQuestion(q.id, -1)} disabled={qIdx === 0} title="Vraag naar boven" className="text-stone-400 hover:text-stone-800 disabled:opacity-30 cursor-pointer text-xs leading-none p-0.5">▲</button>
+                            <button onClick={() => handleMoveQuestion(q.id, 1)} disabled={qIdx === editorQuestions.length - 1} title="Vraag naar beneden" className="text-stone-400 hover:text-stone-800 disabled:opacity-30 cursor-pointer text-xs leading-none p-0.5">▼</button>
+                          </div>
                           <button
                             onClick={() => handleRemoveQuestion(q.id)}
-                            className="text-stone-400 hover:text-red-600 cursor-pointer shrink-0"
+                            title="Vraag verwijderen"
+                            className="text-stone-400 hover:text-red-600 cursor-pointer shrink-0 pt-1"
                           >
                             <X className="w-4 h-4" />
                           </button>
@@ -1925,19 +2042,45 @@ export const TeacherStudio: React.FC<TeacherStudioProps> = ({
                           {q.options.map((opt, oIdx) => (
                             <div
                               key={oIdx}
-                              className={`text-xs px-2.5 py-1.5 rounded-lg border ${
+                              className={`flex items-center gap-1.5 px-2 py-1 rounded-lg border ${
                                 oIdx === q.correctIndex
-                                  ? 'bg-green-50 border-green-300 text-green-800 font-bold'
-                                  : 'bg-stone-50 border-stone-200 text-stone-600'
+                                  ? 'bg-green-50 border-green-300'
+                                  : 'bg-stone-50 border-stone-200'
                               }`}
                             >
-                              {oIdx === q.correctIndex ? '✓ ' : ''}{opt}
+                              <input
+                                type="radio"
+                                name={`juist-${q.id}`}
+                                checked={oIdx === q.correctIndex}
+                                onChange={() => handleUpdateQuestion(q.id, { correctIndex: oIdx })}
+                                title="Dit is het juiste antwoord"
+                              />
+                              <input
+                                type="text"
+                                value={opt}
+                                onChange={(e) => handleUpdateOption(q.id, oIdx, e.target.value)}
+                                className={`flex-1 min-w-0 bg-transparent text-xs outline-none ${oIdx === q.correctIndex ? 'text-green-800 font-bold' : 'text-stone-700'}`}
+                              />
                             </div>
                           ))}
                         </div>
-                        {q.explanation && (
-                          <p className="text-[11px] text-stone-500 mt-2 italic">💡 {q.explanation}</p>
-                        )}
+                        <div className="flex items-center gap-2 mt-2">
+                          <span className="text-[11px]">💡</span>
+                          <input
+                            type="text"
+                            value={q.explanation || ''}
+                            onChange={(e) => handleUpdateQuestion(q.id, { explanation: e.target.value })}
+                            placeholder="Uitleg bij het juiste antwoord"
+                            className="flex-1 min-w-0 p-1.5 text-[11px] text-stone-600 italic bg-stone-50 border border-stone-200 rounded-lg"
+                          />
+                          <button
+                            onClick={() => handleMixQuestion(q.id)}
+                            title="Zet het juiste antwoord van deze vraag op een willekeurige plaats"
+                            className="text-[11px] font-bold text-stone-600 hover:text-stone-900 cursor-pointer shrink-0"
+                          >
+                            🔀 Mengen
+                          </button>
+                        </div>
                       </div>
                     ))}
                     {editorQuestions.length === 0 && (
