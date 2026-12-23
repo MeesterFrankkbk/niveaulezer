@@ -850,6 +850,13 @@ export const TeacherStudio: React.FC<TeacherStudioProps> = ({
   const handleUpdateOption = (id: string, oIdx: number, waarde: string) => {
     setEditorQuestions(prev => prev.map(q => q.id === id ? { ...q, options: q.options.map((o, i) => i === oIdx ? waarde : o) } : q));
   };
+  // Een antwoordoptie verwijderen (nooit het juiste antwoord, en er blijven minstens 2 opties over).
+  const handleRemoveOption = (id: string, oIdx: number) => {
+    setEditorQuestions(prev => prev.map(q => {
+      if (q.id !== id || q.options.length <= 2 || oIdx === q.correctIndex) return q;
+      return { ...q, options: q.options.filter((_, i) => i !== oIdx), correctIndex: oIdx < q.correctIndex ? q.correctIndex - 1 : q.correctIndex };
+    }));
+  };
   const handleMoveQuestion = (id: string, richting: -1 | 1) => {
     setEditorQuestions(prev => {
       const i = prev.findIndex(q => q.id === id);
@@ -2061,6 +2068,15 @@ export const TeacherStudio: React.FC<TeacherStudioProps> = ({
                                 onChange={(e) => handleUpdateOption(q.id, oIdx, e.target.value)}
                                 className={`flex-1 min-w-0 bg-transparent text-xs outline-none ${oIdx === q.correctIndex ? 'text-green-800 font-bold' : 'text-stone-700'}`}
                               />
+                              {q.options.length > 2 && oIdx !== q.correctIndex && (
+                                <button
+                                  onClick={() => handleRemoveOption(q.id, oIdx)}
+                                  title="Dit antwoord verwijderen"
+                                  className="text-stone-400 hover:text-red-600 cursor-pointer shrink-0"
+                                >
+                                  <X className="w-3 h-3" />
+                                </button>
+                              )}
                             </div>
                           ))}
                         </div>
